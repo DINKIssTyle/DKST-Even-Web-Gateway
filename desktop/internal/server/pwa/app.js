@@ -64,7 +64,7 @@
       fontSizeLabel: "글자 크기",
       gesturesLabel: "제스처 및 단축키",
       gestureHints:
-        "• 목록: 아래로 당겨 새로고침, 왼쪽 가장자리 스와이프로 뒤로\n• 리더: 좌/우 스와이프(이전/다음 글), 왼쪽 가장자리 스와이프 또는 두 번 탭(목록으로), 길게 누르기(AI 메뉴)\n• 키보드: ←/→(이동), Esc(뒤로), A(AI), R(새로고침)",
+        "• 목록: 아래로 당겨 새로고침, 왼쪽 가장자리 스와이프로 뒤로\n• 리더: 좌/우 스와이프(이전/다음 글), 왼쪽 가장자리 스와이프 또는 두 번 탭(목록으로)\n• 키보드: ←/→(이동), Esc(뒤로), A(AI), R(새로고침)",
       logout: "로그아웃",
       loggedOut: "로그아웃되었습니다.",
       firstArticle: "첫 번째 기사입니다.",
@@ -118,7 +118,7 @@
       fontSizeLabel: "Font Size",
       gesturesLabel: "Gestures & Shortcuts",
       gestureHints:
-        "• Lists: Pull down to refresh, swipe right from left edge to go back\n• Reader: Swipe left/right (next/prev), left-edge swipe or double-tap (back to list), long-press (AI sheet)\n• Keyboard: ←/→ (prev/next), Esc (back), A (AI), R (refresh)",
+        "• Lists: Pull down to refresh, swipe right from left edge to go back\n• Reader: Swipe left/right (next/prev), left-edge swipe or double-tap (back to list)\n• Keyboard: ←/→ (prev/next), Esc (back), A (AI), R (refresh)",
       logout: "Logout",
       loggedOut: "Logged out.",
       firstArticle: "Already at the first article.",
@@ -224,7 +224,6 @@
     btnPrevArticle: $("btn-prev-article"),
     btnBackListFooter: $("btn-back-list-footer"),
     btnNextArticle: $("btn-next-article"),
-    fabAI: $("fab-ai"),
 
     sheetBackdrop: $("sheet-backdrop"),
     sheetAI: $("sheet-ai"),
@@ -467,7 +466,6 @@
     el.btnBack.classList.toggle("hidden", viewName === "sites");
     el.btnRefresh.classList.toggle("hidden", viewName === "reader");
     el.btnReaderAI.classList.toggle("hidden", viewName !== "reader");
-    el.fabAI.classList.toggle("hidden", viewName !== "reader");
     el.readingProgress.classList.toggle("hidden", viewName !== "reader");
 
     const hasOriginalUrl =
@@ -1291,7 +1289,6 @@
     const EDGE_THRESHOLD = 36;
     const PTR_THRESHOLD = 70;
     const SWIPE_THRESHOLD = 65;
-    const LONG_PRESS_MS = 500;
     const DOUBLE_TAP_MS = 300;
 
     let touchStartX = 0;
@@ -1299,19 +1296,10 @@
     let touchActive = false;
     let ptrPulling = false;
     let ptrDistance = 0;
-    let longPressTimer = null;
-    let longPressTriggered = false;
 
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
-
-    function clearLongPress() {
-      if (longPressTimer) {
-        clearTimeout(longPressTimer);
-        longPressTimer = null;
-      }
-    }
 
     function resetPTR() {
       ptrPulling = false;
@@ -1338,25 +1326,6 @@
         touchActive = true;
         ptrPulling = false;
         ptrDistance = 0;
-        longPressTriggered = false;
-
-        // Long-press in reader opens AI sheet
-        if (
-          state.view === "reader" &&
-          !isInteractiveTarget(ev.target) &&
-          ev.target.closest("#reader-article")
-        ) {
-          clearLongPress();
-          longPressTimer = setTimeout(() => {
-            longPressTriggered = true;
-            if (navigator.vibrate) {
-              try {
-                navigator.vibrate(15);
-              } catch (_) {}
-            }
-            openAISheet();
-          }, LONG_PRESS_MS);
-        }
       },
       { passive: true }
     );
@@ -1368,10 +1337,6 @@
         const touch = ev.touches[0];
         const dx = touch.clientX - touchStartX;
         const dy = touch.clientY - touchStartY;
-
-        if (Math.abs(dx) > 12 || Math.abs(dy) > 12) {
-          clearLongPress();
-        }
 
         // Pull-to-refresh on Sites & Articles when at top
         if (
@@ -1397,7 +1362,6 @@
     el.mainScroll.addEventListener(
       "touchend",
       (ev) => {
-        clearLongPress();
         if (!touchActive) return;
         touchActive = false;
 
@@ -1426,10 +1390,6 @@
           } else {
             resetPTR();
           }
-          return;
-        }
-
-        if (longPressTriggered) {
           return;
         }
 
@@ -1485,7 +1445,6 @@
     el.mainScroll.addEventListener(
       "touchcancel",
       () => {
-        clearLongPress();
         touchActive = false;
         resetPTR();
       },
@@ -1603,9 +1562,21 @@
     el.btnBack.addEventListener("click", goBack);
     el.btnRefresh.addEventListener("click", triggerCurrentRefresh);
     el.btnReaderAI.addEventListener("click", openAISheet);
-    el.fabAI.addEventListener("click", openAISheet);
     el.btnSettings.addEventListener("click", openSettingsSheet);
     el.btnAiStop.addEventListener("click", () => abortAIStream(true));
+
+    // Prevent iOS Safari pinch-to-zoom / zoom-out from breaking the PWA layout.
+    const preventZoom = (e) => e.preventDefault();
+    document.addEventListener("gesturestart", preventZoom, { passive: false });
+    document.addEventListener("gesturechange", preventZoom, { passive: false });
+    document.addEventListener("gestureend", preventZoom, { passive: false });
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches && e.touches.length > 1) e.preventDefault();
+      },
+      { passive: false }
+    );
 
     el.btnPrevArticle.addEventListener("click", () => openAdjacentArticle(-1));
     el.btnNextArticle.addEventListener("click", () => openAdjacentArticle(1));
