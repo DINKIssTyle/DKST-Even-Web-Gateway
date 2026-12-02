@@ -101,7 +101,21 @@ CREATE TABLE IF NOT EXISTS config (
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
-	return s.ensureColumn("sites", "exclude_keywords", "TEXT NOT NULL DEFAULT ''")
+	migrations := [][3]string{
+		{"sites", "exclude_keywords", "TEXT NOT NULL DEFAULT ''"},
+		{"sites", "title_ai_prompt", "TEXT NOT NULL DEFAULT ''"},
+		{"sites", "content_ai_prompt", "TEXT NOT NULL DEFAULT ''"},
+		{"articles", "ai_title", "TEXT NOT NULL DEFAULT ''"},
+		{"articles", "ai_content", "TEXT NOT NULL DEFAULT ''"},
+		{"articles", "ai_title_prompt", "TEXT NOT NULL DEFAULT ''"},
+		{"articles", "ai_content_prompt", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, m := range migrations {
+		if err := s.ensureColumn(m[0], m[1], m[2]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) ensureColumn(table, column, colDef string) error {
@@ -160,6 +174,8 @@ func normalizeSite(site *Site) {
 	site.TitleSelector = strings.TrimSpace(site.TitleSelector)
 	site.ContentSelector = strings.TrimSpace(site.ContentSelector)
 	site.ExcludeKeywords = strings.TrimSpace(site.ExcludeKeywords)
+	site.TitleAIPrompt = strings.TrimSpace(site.TitleAIPrompt)
+	site.ContentAIPrompt = strings.TrimSpace(site.ContentAIPrompt)
 }
 
 func validateSiteURL(raw string) error {
@@ -196,10 +212,11 @@ func (s *Store) CreateSite(site Site) (Site, error) {
 		enabled = 1
 	}
 	res, err := s.db.Exec(`
-		INSERT INTO sites (name, url, kind, render_mode, list_selector, title_selector, content_selector, exclude_keywords, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
+		INSERT INTO sites (name, url, kind, render_mode, list_selector, title_selector, content_selector, exclude_keywords, title_ai_prompt, content_ai_prompt, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
 		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
 		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
+		site.TitleAIPrompt, site.ContentAIPrompt,
 		site.RefreshIntervalMin, site.MaxArticles, enabled, site.SortOrder, now, now,
 	)
 	if err != nil {
@@ -230,12 +247,14 @@ func (s *Store) UpdateSite(site Site) (Site, error) {
 	_, err := s.db.Exec(`
 		UPDATE sites
 		SET name=?, url=?, kind=?, render_mode=?, list_selector=?, title_selector=?, content_selector=?, exclude_keywords=?,
+		    title_ai_prompt=?, content_ai_prompt=?,
 		    refresh_interval_min=?, max_articles=?, enabled=?,
 		    sort_order = CASE WHEN ? > 0 THEN ? ELSE sort_order END,
 		    updated_at=?
 		WHERE id=?`,
 		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
 		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
+		site.TitleAIPrompt, site.ContentAIPrompt,
 		site.RefreshIntervalMin, site.MaxArticles, enabled,
 		site.SortOrder, site.SortOrder, nowISO(), site.ID,
 	)
@@ -416,6 +435,7 @@ func (s *Store) UpdateSiteFetchStatus(id int64, fetchedAt string, lastError stri
 func (s *Store) GetSite(id int64) (Site, error) {
 	row := s.db.QueryRow(`
 		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
+		       s.title_ai_prompt, s.content_ai_prompt,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
 		       COUNT(a.id) AS article_count,
@@ -430,6 +450,7 @@ func (s *Store) GetSite(id int64) (Site, error) {
 func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 	query := `
 		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
+		       s.title_ai_prompt, s.content_ai_prompt,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
 		       COUNT(a.id) AS article_count,
@@ -469,6 +490,7 @@ func scanSite(row rowScanner) (Site, error) {
 	err := row.Scan(
 		&site.ID, &site.Name, &site.URL, &kind, &renderMode,
 		&site.ListSelector, &site.TitleSelector, &site.ContentSelector, &site.ExcludeKeywords,
+		&site.TitleAIPrompt, &site.ContentAIPrompt,
 		&site.RefreshIntervalMin, &site.MaxArticles, &enabled, &site.SortOrder,
 		&site.LastFetchedAt, &site.LastError, &site.CreatedAt, &site.UpdatedAt,
 		&site.ArticleCount, &site.UnreadCount,
@@ -553,7 +575,7 @@ func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSumm
 		offset = 0
 	}
 	rows, err := s.db.Query(`
-		SELECT id, site_id, title, url, author, published_at, summary,
+		SELECT id, site_id, title, ai_title, url, author, published_at, summary,
 		       CASE WHEN image_url != '' THEN 1 ELSE 0 END,
 		       CASE WHEN content_text != '' THEN 1 ELSE 0 END,
 		       is_read
@@ -570,7 +592,7 @@ func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSumm
 	for rows.Next() {
 		var item ArticleSummary
 		var hasImage, hasContent, isRead int
-		if err := rows.Scan(&item.ID, &item.SiteID, &item.Title, &item.URL, &item.Author, &item.PublishedAt, &item.Summary, &hasImage, &hasContent, &isRead); err != nil {
+		if err := rows.Scan(&item.ID, &item.SiteID, &item.Title, &item.AITitle, &item.URL, &item.Author, &item.PublishedAt, &item.Summary, &hasImage, &hasContent, &isRead); err != nil {
 			return nil, err
 		}
 		item.HasImage = hasImage != 0
@@ -585,18 +607,65 @@ func (s *Store) GetArticle(id int64) (Article, error) {
 	var a Article
 	var isRead int
 	err := s.db.QueryRow(`
-		SELECT a.id, a.site_id, s.name, a.external_key, a.title, a.url, a.author, a.published_at, a.summary, a.content_text, a.image_url, a.is_read, a.fetched_at
+		SELECT a.id, a.site_id, s.name, a.external_key, a.title, a.ai_title, a.url, a.author, a.published_at, a.summary,
+		       a.content_text, a.ai_content, a.ai_title_prompt, a.ai_content_prompt, a.image_url, a.is_read, a.fetched_at
 		FROM articles a
 		JOIN sites s ON s.id = a.site_id
 		WHERE a.id = ?`, id).Scan(
-		&a.ID, &a.SiteID, &a.SiteName, &a.ExternalKey, &a.Title, &a.URL, &a.Author,
-		&a.PublishedAt, &a.Summary, &a.ContentText, &a.ImageURL, &isRead, &a.FetchedAt,
+		&a.ID, &a.SiteID, &a.SiteName, &a.ExternalKey, &a.Title, &a.AITitle, &a.URL, &a.Author,
+		&a.PublishedAt, &a.Summary, &a.ContentText, &a.AIContent, &a.AITitlePrompt, &a.AIContentPrompt,
+		&a.ImageURL, &isRead, &a.FetchedAt,
 	)
 	if err != nil {
 		return Article{}, err
 	}
 	a.IsRead = isRead != 0
 	return a, nil
+}
+
+func (s *Store) UpdateArticleAITitle(id int64, aiTitle string, prompt string) error {
+	_, err := s.db.Exec(`
+		UPDATE articles
+		SET ai_title = ?, ai_title_prompt = ?
+		WHERE id = ?`, strings.TrimSpace(aiTitle), strings.TrimSpace(prompt), id)
+	return err
+}
+
+func (s *Store) UpdateArticleAIContent(id int64, aiContent string, prompt string) error {
+	_, err := s.db.Exec(`
+		UPDATE articles
+		SET ai_content = ?, ai_content_prompt = ?
+		WHERE id = ?`, strings.TrimSpace(aiContent), strings.TrimSpace(prompt), id)
+	return err
+}
+
+func (s *Store) ListArticlesNeedingAITitle(siteID int64, prompt string, limit int) ([]Article, error) {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	rows, err := s.db.Query(`
+		SELECT id, site_id, title
+		FROM articles
+		WHERE site_id = ? AND title != '' AND (ai_title = '' OR ai_title_prompt != ?)
+		ORDER BY fetched_at DESC, id DESC
+		LIMIT ?`, siteID, prompt, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Article, 0)
+	for rows.Next() {
+		var a Article
+		if err := rows.Scan(&a.ID, &a.SiteID, &a.Title); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) UpdateArticleContent(id int64, contentText string, imageURL string) error {
@@ -682,4 +751,60 @@ func (s *Store) SaveServerConfig(cfg ServerConfig) (ServerConfig, error) {
 		INSERT INTO config (key, value) VALUES ('server_config', ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
 	return cfg, err
+}
+
+func normalizeAIConfig(cfg *AIConfig) {
+	cfg.Endpoint = strings.TrimSpace(cfg.Endpoint)
+	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
+	cfg.Model = strings.TrimSpace(cfg.Model)
+	for i := range cfg.CustomPrompts {
+		cfg.CustomPrompts[i].Index = i + 1
+		cfg.CustomPrompts[i].Name = strings.TrimSpace(cfg.CustomPrompts[i].Name)
+		cfg.CustomPrompts[i].Prompt = strings.TrimSpace(cfg.CustomPrompts[i].Prompt)
+	}
+}
+
+func (s *Store) GetAIConfig() (AIConfig, error) {
+	cfg := DefaultAIConfig()
+	var raw string
+	err := s.db.QueryRow(`SELECT value FROM config WHERE key = 'ai_config'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return DefaultAIConfig(), nil
+	}
+	normalizeAIConfig(&cfg)
+	return cfg, nil
+}
+
+func (s *Store) SaveAIConfig(cfg AIConfig) (AIConfig, error) {
+	normalizeAIConfig(&cfg)
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return cfg, err
+	}
+	_, err = s.db.Exec(`
+		INSERT INTO config (key, value) VALUES ('ai_config', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
+	return cfg, err
+}
+
+func (s *Store) UpdateSiteAIPrompts(id int64, titlePrompt string, contentPrompt string) (Site, error) {
+	if id <= 0 {
+		return Site{}, errors.New("invalid site id")
+	}
+	_, err := s.db.Exec(`
+		UPDATE sites
+		SET title_ai_prompt = ?, content_ai_prompt = ?, updated_at = ?
+		WHERE id = ?`,
+		strings.TrimSpace(titlePrompt), strings.TrimSpace(contentPrompt), nowISO(), id,
+	)
+	if err != nil {
+		return Site{}, err
+	}
+	return s.GetSite(id)
 }

@@ -2,11 +2,13 @@ package scraper
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"dkst-even-web-gateway/internal/ai"
 	"dkst-even-web-gateway/internal/store"
 )
 
@@ -40,6 +42,7 @@ type articleCall struct {
 type Service struct {
 	store           *store.Store
 	fetcher         *Fetcher
+	aiClient        *ai.Client
 	mu              sync.Mutex
 	stopCh          chan struct{}
 	running         bool
@@ -50,6 +53,7 @@ type Service struct {
 func NewService(st *store.Store) *Service {
 	svc := &Service{
 		store:           st,
+		aiClient:        ai.NewClient(),
 		inFlight:        make(map[int64]*refreshCall),
 		articleInFlight: make(map[int64]*articleCall),
 	}
@@ -71,6 +75,10 @@ func NewService(st *store.Store) *Service {
 
 func (s *Service) Fetcher() *Fetcher {
 	return s.fetcher
+}
+
+func (s *Service) AIClient() *ai.Client {
+	return s.aiClient
 }
 
 func (s *Service) StartScheduler() {
@@ -313,8 +321,13 @@ func (s *Service) refreshSiteOnce(ctx context.Context, siteID int64) (store.Site
 	_ = s.store.UpdateSiteFetchStatus(siteID, now, "")
 	_ = s.store.ClearRepeatedSiteImages(siteID)
 	updated, err := s.store.GetSite(siteID)
-	if err == nil && updated.RenderMode != store.RenderModeBrowser {
-		go s.prefetchTopArticles(siteID, 5)
+	if err == nil {
+		if updated.RenderMode != store.RenderModeBrowser {
+			go s.prefetchTopArticles(siteID, 5)
+		}
+		if strings.TrimSpace(updated.TitleAIPrompt) != "" {
+			go s.processSiteAITitles(siteID, updated.TitleAIPrompt)
+		}
 	}
 	return updated, err
 }
@@ -424,6 +437,11 @@ func (s *Service) EnsureArticleContent(ctx context.Context, articleID int64) (st
 		if article.ImageURL != "" && (isLikelySiteLogoURL(article.ImageURL) || s.store.IsRepeatedSiteImage(article.SiteID, article.ImageURL)) {
 			article.ImageURL = ""
 		}
+		if strings.TrimSpace(article.ContentText) != "" {
+			if site, siteErr := s.store.GetSite(article.SiteID); siteErr == nil {
+				s.maybeApplySiteContentAI(ctx, site, &article)
+			}
+		}
 		return article, nil
 	}
 
@@ -501,5 +519,170 @@ func (s *Service) fetchAndCacheArticleContent(ctx context.Context, article store
 		_ = s.store.ClearRepeatedSiteImages(article.SiteID)
 		article.ImageURL = ""
 	}
+	s.maybeApplySiteContentAI(ctx, site, &article)
 	return article, nil
+}
+
+// AIActionResult is returned when executing an on-demand AI action on a cached article.
+type AIActionResult struct {
+	Title       string `json:"title"`
+	ContentText string `json:"contentText"`
+	Label       string `json:"label"`
+}
+
+func toAIClientConfig(cfg store.AIConfig) ai.Config {
+	return ai.Config{
+		Endpoint: cfg.Endpoint,
+		APIKey:   cfg.APIKey,
+		Model:    cfg.Model,
+	}
+}
+
+func isAIConfigured(cfg store.AIConfig) bool {
+	return strings.TrimSpace(cfg.Endpoint) != "" && strings.TrimSpace(cfg.Model) != ""
+}
+
+// ProcessSiteAITitlesAsync triggers background AI title processing for a site (e.g. after saving site AI settings).
+func (s *Service) ProcessSiteAITitlesAsync(siteID int64) {
+	site, err := s.store.GetSite(siteID)
+	if err != nil || strings.TrimSpace(site.TitleAIPrompt) == "" {
+		return
+	}
+	go s.processSiteAITitles(siteID, site.TitleAIPrompt)
+}
+
+func (s *Service) processSiteAITitles(siteID int64, prompt string) {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return
+	}
+	aiCfg, err := s.store.GetAIConfig()
+	if err != nil || !isAIConfigured(aiCfg) {
+		return
+	}
+	articles, err := s.store.ListArticlesNeedingAITitle(siteID, prompt, 30)
+	if err != nil || len(articles) == 0 {
+		return
+	}
+	clientCfg := toAIClientConfig(aiCfg)
+	sysPrompt := "You process article titles for a compact smart glasses display. Follow the user's instruction strictly and return ONLY the single processed title line with no quotes, markdown, or extra commentary."
+	for _, a := range articles {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		userPrompt := fmt.Sprintf("Instruction: %s\n\nTitle:\n%s", prompt, a.Title)
+		out, callErr := s.aiClient.ChatComplete(ctx, clientCfg, sysPrompt, userPrompt)
+		cancel()
+		if callErr != nil {
+			// Stop batch early if the endpoint is unreachable/failing
+			return
+		}
+		out = strings.TrimSpace(strings.ReplaceAll(out, "\n", " "))
+		if out != "" {
+			_ = s.store.UpdateArticleAITitle(a.ID, out, prompt)
+		}
+	}
+}
+
+func (s *Service) maybeApplySiteContentAI(ctx context.Context, site store.Site, article *store.Article) {
+	prompt := strings.TrimSpace(site.ContentAIPrompt)
+	if prompt == "" || strings.TrimSpace(article.ContentText) == "" {
+		return
+	}
+	if article.AIContent != "" && strings.TrimSpace(article.AIContentPrompt) == prompt {
+		return
+	}
+	aiCfg, err := s.store.GetAIConfig()
+	if err != nil || !isAIConfigured(aiCfg) {
+		return
+	}
+	aiCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	sysPrompt := "You process article text for a compact smart glasses display. Follow the user's instruction strictly and return clean plain text without markdown formatting."
+	userPrompt := fmt.Sprintf("Instruction: %s\n\nTitle: %s\n\nContent:\n%s", prompt, article.Title, truncateRunes(article.ContentText, 8000))
+	out, err := s.aiClient.ChatComplete(aiCtx, toAIClientConfig(aiCfg), sysPrompt, userPrompt)
+	if err != nil {
+		return
+	}
+	out = strings.TrimSpace(out)
+	if out != "" {
+		article.AIContent = out
+		article.AIContentPrompt = prompt
+		_ = s.store.UpdateArticleAIContent(article.ID, out, prompt)
+	}
+}
+
+func languageName(code string) string {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "ko", "ko-kr":
+		return "Korean"
+	case "ja", "ja-jp":
+		return "Japanese"
+	case "zh", "zh-cn", "zh-tw":
+		return "Chinese"
+	default:
+		return "English"
+	}
+}
+
+// RunArticleAI executes an on-demand AI action (translate, summarize, custom1..3)
+// against the server-cached original article text. Respects ctx cancellation immediately.
+func (s *Service) RunArticleAI(ctx context.Context, articleID int64, action string, targetLang string) (AIActionResult, error) {
+	aiCfg, err := s.store.GetAIConfig()
+	if err != nil {
+		return AIActionResult{}, err
+	}
+	if !isAIConfigured(aiCfg) {
+		return AIActionResult{}, errors.New("AI endpoint and model are not configured")
+	}
+
+	article, err := s.EnsureArticleContent(ctx, articleID)
+	if err != nil {
+		return AIActionResult{}, err
+	}
+	sourceText := strings.TrimSpace(article.ContentText)
+	if sourceText == "" {
+		sourceText = strings.TrimSpace(article.Summary)
+	}
+	if sourceText == "" && strings.TrimSpace(article.Title) == "" {
+		return AIActionResult{}, errors.New("article has no text content")
+	}
+
+	langName := languageName(targetLang)
+	sysPrompt := "You are an assistant formatting articles for a compact monochrome smart glasses reader. Respond in clean plain text only (no markdown headings, no bold/italic markers, no code fences)."
+	var instruction string
+	var label string
+
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "translate":
+		label = "AI"
+		instruction = fmt.Sprintf("Translate the following article faithfully into %s. Preserve paragraph breaks and keep it natural and clear.", langName)
+	case "summarize":
+		label = "AI"
+		instruction = fmt.Sprintf("Summarize the key points of the following article concisely in %s so it is easy to read on smart glasses.", langName)
+	case "custom1", "custom2", "custom3":
+		idx := int(action[len(action)-1] - '1')
+		cp := aiCfg.CustomPrompts[idx]
+		if strings.TrimSpace(cp.Prompt) == "" {
+			return AIActionResult{}, fmt.Errorf("custom prompt %d is not configured", idx+1)
+		}
+		instruction = cp.Prompt
+		label = cp.Name
+		if label == "" {
+			label = fmt.Sprintf("AI %d", idx+1)
+		}
+	default:
+		return AIActionResult{}, fmt.Errorf("unsupported AI action %q", action)
+	}
+
+	userPrompt := fmt.Sprintf("Instruction: %s\n\nTitle: %s\n\nArticle:\n%s",
+		instruction, article.Title, truncateRunes(sourceText, 10000))
+
+	out, err := s.aiClient.ChatComplete(ctx, toAIClientConfig(aiCfg), sysPrompt, userPrompt)
+	if err != nil {
+		return AIActionResult{}, err
+	}
+	return AIActionResult{
+		Title:       article.Title,
+		ContentText: strings.TrimSpace(out),
+		Label:       label,
+	}, nil
 }

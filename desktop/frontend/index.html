@@ -17,6 +17,7 @@
     <div class="topbar-actions">
       <button id="btn-toggle-server" class="btn primary">Start Server</button>
       <button id="btn-toggle-tunnel" class="btn">Start Quick Tunnel</button>
+      <button id="btn-open-ai" class="btn">AI</button>
       <button id="btn-open-settings" class="btn">Server Settings</button>
     </div>
   </header>
@@ -66,6 +67,7 @@
       <div class="tabs">
         <button class="tab active" data-tab="articles">Articles &amp; Preview</button>
         <button class="tab" data-tab="edit">Site Settings / Parser</button>
+        <button class="tab" data-tab="site-ai">AI</button>
         <button class="tab" data-tab="logs">Server Logs</button>
       </div>
 
@@ -161,6 +163,28 @@
         <div id="test-result" class="test-result" hidden></div>
       </div>
 
+      <div id="tab-site-ai" class="tab-body">
+        <div class="panel-head">
+          <h3 id="site-ai-title">Site AI Processing</h3>
+        </div>
+        <form id="site-ai-form" class="form">
+          <p id="site-ai-hint" class="muted" style="margin:0;font-size:12px;">
+            Optional per-site prompts applied automatically when articles are refreshed or opened. Leave blank to keep original text.
+          </p>
+          <label>
+            Title AI Prompt (optional)
+            <input id="site-ai-title-prompt" type="text" placeholder="e.g. 20자로 요약, 한국어로 번역" />
+          </label>
+          <label>
+            Content AI Prompt (optional)
+            <textarea id="site-ai-content-prompt" rows="4" placeholder="e.g. 핵심 내용 3줄 요약, 영어로 번역"></textarea>
+          </label>
+          <div class="form-actions">
+            <button type="submit" id="btn-save-site-ai" class="btn primary" disabled>Save Site AI</button>
+          </div>
+        </form>
+      </div>
+
       <div id="tab-logs" class="tab-body">
         <div class="panel-head">
           <h3>Gateway Activity Logs</h3>
@@ -170,6 +194,53 @@
       </div>
     </section>
   </main>
+
+  <dialog id="ai-dialog" class="dialog dialog-wide">
+    <form id="ai-form" class="form">
+      <h3>AI Settings (OpenAI-Compatible)</h3>
+      <label>
+        Endpoint Address (host:port — http:// and /v1 are added automatically)
+        <input id="ai-endpoint" type="text" placeholder="e.g. localhost:11434 or 192.168.0.10:1234" />
+      </label>
+      <label>
+        API Key (optional)
+        <input id="ai-api-key" type="password" placeholder="Leave empty if local server needs no key" />
+      </label>
+      <label>
+        Model
+        <div class="inline-field">
+          <select id="ai-model">
+            <option value="">(Select model after Refresh)</option>
+          </select>
+          <button type="button" id="btn-ai-refresh-models" class="btn small">Refresh Models</button>
+        </div>
+      </label>
+      <div id="ai-test-status" class="ai-test-status" hidden></div>
+
+      <div class="ai-prompts-section">
+        <div class="section-label">Custom Prompts (shown in Even glasses AI menu)</div>
+        <div class="ai-prompt-row">
+          <input id="ai-cp1-name" type="text" placeholder="Prompt 1 Name" maxlength="24" />
+          <input id="ai-cp1-prompt" type="text" placeholder="Custom Prompt 1 instruction..." />
+        </div>
+        <div class="ai-prompt-row">
+          <input id="ai-cp2-name" type="text" placeholder="Prompt 2 Name" maxlength="24" />
+          <input id="ai-cp2-prompt" type="text" placeholder="Custom Prompt 2 instruction..." />
+        </div>
+        <div class="ai-prompt-row">
+          <input id="ai-cp3-name" type="text" placeholder="Prompt 3 Name" maxlength="24" />
+          <input id="ai-cp3-prompt" type="text" placeholder="Custom Prompt 3 instruction..." />
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" id="btn-ai-test" class="btn">Test Connection</button>
+        <div style="flex:1"></div>
+        <button type="button" id="btn-close-ai" class="btn">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="settings-dialog" class="dialog">
     <form id="settings-form" class="form">

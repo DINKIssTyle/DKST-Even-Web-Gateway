@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -15,6 +17,7 @@ const GatewayVersion = "0.1.0"
 func (s *GatewayServer) buildMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/ai/status", s.handleAIStatus)
 	mux.HandleFunc("/api/sites", s.handleSites)
 	mux.HandleFunc("/api/sites/", s.handleSiteSubroutes)
 	mux.HandleFunc("/api/articles/", s.handleArticleSubroutes)
@@ -175,7 +178,67 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if parts[1] == "ai" {
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req struct {
+			Action string `json:"action"`
+			Lang   string `json:"lang"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		result, err := s.scraper.RunArticleAI(r.Context(), articleID, req.Action, req.Lang)
+		if err != nil {
+			switch {
+			case errors.Is(err, context.Canceled):
+				writeError(w, 499, "request cancelled")
+			case errors.Is(err, sql.ErrNoRows):
+				writeError(w, http.StatusNotFound, "article not found")
+			default:
+				writeError(w, http.StatusBadGateway, err.Error())
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
+
 	writeError(w, http.StatusNotFound, "not found")
+}
+
+func (s *GatewayServer) handleAIStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	cfg, err := s.store.GetAIConfig()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	enabled := strings.TrimSpace(cfg.Endpoint) != "" && strings.TrimSpace(cfg.Model) != ""
+	type customPromptStatus struct {
+		Index   int    `json:"index"`
+		Name    string `json:"name"`
+		Enabled bool   `json:"enabled"`
+	}
+	prompts := make([]customPromptStatus, 0, len(cfg.CustomPrompts))
+	for i, cp := range cfg.CustomPrompts {
+		prompts = append(prompts, customPromptStatus{
+			Index:   i + 1,
+			Name:    cp.Name,
+			Enabled: strings.TrimSpace(cp.Prompt) != "",
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":       enabled,
+		"model":         cfg.Model,
+		"customPrompts": prompts,
+	})
 }
 
 func (s *GatewayServer) handleImageProxy(w http.ResponseWriter, r *http.Request) {

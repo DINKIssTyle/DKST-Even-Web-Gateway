@@ -28,6 +28,8 @@ type Site struct {
 	TitleSelector      string     `json:"titleSelector"`
 	ContentSelector    string     `json:"contentSelector"`
 	ExcludeKeywords    string     `json:"excludeKeywords"`
+	TitleAIPrompt      string     `json:"titleAiPrompt"`
+	ContentAIPrompt    string     `json:"contentAiPrompt"`
 	RefreshIntervalMin int        `json:"refreshIntervalMin"`
 	MaxArticles        int        `json:"maxArticles"`
 	Enabled            bool       `json:"enabled"`
@@ -41,25 +43,30 @@ type Site struct {
 }
 
 type Article struct {
-	ID          int64  `json:"id"`
-	SiteID      int64  `json:"siteId"`
-	SiteName    string `json:"siteName,omitempty"`
-	ExternalKey string `json:"externalKey"`
-	Title       string `json:"title"`
-	URL         string `json:"url"`
-	Author      string `json:"author"`
-	PublishedAt string `json:"publishedAt"`
-	Summary     string `json:"summary"`
-	ContentText string `json:"contentText"`
-	ImageURL    string `json:"imageUrl"`
-	IsRead      bool   `json:"isRead"`
-	FetchedAt   string `json:"fetchedAt"`
+	ID              int64  `json:"id"`
+	SiteID          int64  `json:"siteId"`
+	SiteName        string `json:"siteName,omitempty"`
+	ExternalKey     string `json:"externalKey"`
+	Title           string `json:"title"`
+	AITitle         string `json:"aiTitle,omitempty"`
+	URL             string `json:"url"`
+	Author          string `json:"author"`
+	PublishedAt     string `json:"publishedAt"`
+	Summary         string `json:"summary"`
+	ContentText     string `json:"contentText"`
+	AIContent       string `json:"aiContent,omitempty"`
+	AITitlePrompt   string `json:"-"`
+	AIContentPrompt string `json:"-"`
+	ImageURL        string `json:"imageUrl"`
+	IsRead          bool   `json:"isRead"`
+	FetchedAt       string `json:"fetchedAt"`
 }
 
 type ArticleSummary struct {
 	ID          int64  `json:"id"`
 	SiteID      int64  `json:"siteId"`
 	Title       string `json:"title"`
+	AITitle     string `json:"aiTitle,omitempty"`
 	URL         string `json:"url"`
 	Author      string `json:"author"`
 	PublishedAt string `json:"publishedAt"`
@@ -67,6 +74,32 @@ type ArticleSummary struct {
 	HasImage    bool   `json:"hasImage"`
 	HasContent  bool   `json:"hasContent"`
 	IsRead      bool   `json:"isRead"`
+}
+
+type AICustomPrompt struct {
+	Index  int    `json:"index"`
+	Name   string `json:"name"`
+	Prompt string `json:"prompt"`
+}
+
+type AIConfig struct {
+	Endpoint      string            `json:"endpoint"`
+	APIKey        string            `json:"apiKey"`
+	Model         string            `json:"model"`
+	CustomPrompts [3]AICustomPrompt `json:"customPrompts"`
+}
+
+func DefaultAIConfig() AIConfig {
+	return AIConfig{
+		Endpoint: "",
+		APIKey:   "",
+		Model:    "",
+		CustomPrompts: [3]AICustomPrompt{
+			{Index: 1, Name: "", Prompt: ""},
+			{Index: 2, Name: "", Prompt: ""},
+			{Index: 3, Name: "", Prompt: ""},
+		},
+	}
 }
 
 type ServerConfig struct {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"dkst-even-web-gateway/internal/scraper"
 	"dkst-even-web-gateway/internal/store"
@@ -394,5 +396,131 @@ func TestGatewayServerRestartOnPortChange(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on restarted /api/health, got %d", resp.StatusCode)
+	}
+}
+
+func TestGatewayAIEndpointsAndCancellation(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	var upstreamCancelled atomic.Bool
+	blockCh := make(chan struct{})
+	defer close(blockCh)
+
+	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		userMsg := ""
+		if len(body.Messages) > 1 {
+			userMsg = body.Messages[1].Content
+		}
+		if strings.Contains(userMsg, "SLOW_CANCEL_TEST") {
+			select {
+			case <-r.Context().Done():
+				upstreamCancelled.Store(true)
+				return
+			case <-blockCh:
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"번역된 본문입니다."}}]}`))
+	}))
+	defer mockAI.Close()
+
+	site, err := st.CreateSite(store.Site{Name: "Sample", URL: "https://example.com", Kind: store.SiteKindHTMLList, Enabled: true})
+	if err != nil {
+		t.Fatalf("create site: %v", err)
+	}
+	_ = st.UpsertArticles(site.ID, []store.Article{
+		{ExternalKey: "a1", Title: "Hello World", URL: "https://example.com/1", ContentText: "Original English body text."},
+		{ExternalKey: "a2", Title: "Slow Article", URL: "https://example.com/2", ContentText: "SLOW_CANCEL_TEST body."},
+	}, 10)
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	handler := gw.Handler()
+
+	// 1. Before AI config -> enabled: false
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/ai/status", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":false`) {
+		t.Fatalf("expected enabled:false, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Configure AI with host:port only (strip http://)
+	hostPort := strings.TrimPrefix(mockAI.URL, "http://")
+	_, err = st.SaveAIConfig(store.AIConfig{
+		Endpoint: hostPort,
+		Model:    "test-model",
+		CustomPrompts: [3]store.AICustomPrompt{
+			{Index: 1, Name: "3줄 요약", Prompt: "Summarize in 3 lines"},
+			{Index: 2, Name: "", Prompt: ""},
+			{Index: 3, Name: "핵심만", Prompt: "Key facts only"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("save ai config: %v", err)
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/ai/status", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"enabled":true`) {
+		t.Fatalf("expected enabled:true, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. POST /api/articles/{id}/ai translates cached article without sending body from client
+	articles, _ := st.ListArticles(site.ID, 10, 0)
+	var firstID, slowID int64
+	for _, a := range articles {
+		if a.Title == "Hello World" {
+			firstID = a.ID
+		} else if a.Title == "Slow Article" {
+			slowID = a.ID
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/articles/"+strconv.FormatInt(firstID, 10)+"/ai", strings.NewReader(`{"action":"translate","lang":"ko"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "번역된 본문입니다.") {
+		t.Fatalf("expected translated body, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Cancelling client request context propagates to upstream LLM request
+	ctx, cancel := context.WithCancel(context.Background())
+	reqCancel := httptest.NewRequest(http.MethodPost, "/api/articles/"+strconv.FormatInt(slowID, 10)+"/ai", strings.NewReader(`{"action":"summarize","lang":"ko"}`)).WithContext(ctx)
+	reqCancel.Header.Set("Content-Type", "application/json")
+	done := make(chan int, 1)
+	go func() {
+		r := httptest.NewRecorder()
+		handler.ServeHTTP(r, reqCancel)
+		done <- r.Code
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case code := <-done:
+		if code != 499 {
+			t.Fatalf("expected 499 on cancelled request, got %d", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("cancelled AI request did not abort promptly")
+	}
+	time.Sleep(30 * time.Millisecond)
+	if !upstreamCancelled.Load() {
+		t.Fatalf("expected upstream mock AI request context to be cancelled")
 	}
 }

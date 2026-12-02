@@ -15,6 +15,7 @@ export interface GatewayArticleSummary {
   id: number;
   siteId: number;
   title: string;
+  aiTitle?: string;
   url: string;
   author: string;
   publishedAt: string;
@@ -29,13 +30,33 @@ export interface GatewayArticleDetail {
   siteId: number;
   siteName?: string;
   title: string;
+  aiTitle?: string;
   url: string;
   author: string;
   publishedAt: string;
   summary: string;
   contentText: string;
+  aiContent?: string;
   imageUrl: string;
   isRead: boolean;
+}
+
+export interface AICustomPromptInfo {
+  index: number;
+  name: string;
+  enabled: boolean;
+}
+
+export interface AIStatusResponse {
+  enabled: boolean;
+  model: string;
+  customPrompts: AICustomPromptInfo[];
+}
+
+export interface AIArticleResult {
+  title: string;
+  contentText: string;
+  label: string;
 }
 
 export interface HealthResponse {
@@ -61,7 +82,13 @@ export class GatewayClient {
     return url;
   }
 
-  private async requestJson<T>(path: string, method: 'GET' | 'POST' = 'GET', signal?: AbortSignal, timeoutMs = 10000): Promise<T> {
+  private async requestJson<T>(
+    path: string,
+    method: 'GET' | 'POST' = 'GET',
+    signal?: AbortSignal,
+    timeoutMs = 10000,
+    body?: unknown,
+  ): Promise<T> {
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -74,9 +101,16 @@ export class GatewayClient {
       else signal.addEventListener('abort', onExternalAbort, { once: true });
     }
     try {
+      const headers = this.headers();
+      let payload: string | undefined;
+      if (body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        payload = JSON.stringify(body);
+      }
       const res = await fetch(`${this.baseUrl()}${path}`, {
         method,
-        headers: this.headers(),
+        headers,
+        body: payload,
         signal: controller.signal,
       });
       const text = await res.text();
@@ -126,6 +160,25 @@ export class GatewayClient {
 
   async markRead(articleId: number): Promise<void> {
     await this.requestJson(`/api/articles/${articleId}/read`, 'POST', undefined, 6000);
+  }
+
+  async getAIStatus(signal?: AbortSignal): Promise<AIStatusResponse> {
+    return this.requestJson<AIStatusResponse>('/api/ai/status', 'GET', signal, 6000);
+  }
+
+  async runArticleAI(
+    articleId: number,
+    action: string,
+    lang: string,
+    signal?: AbortSignal,
+  ): Promise<AIArticleResult> {
+    return this.requestJson<AIArticleResult>(
+      `/api/articles/${articleId}/ai`,
+      'POST',
+      signal,
+      60000,
+      { action, lang },
+    );
   }
 
   async fetchImageBlob(imageUrl: string, signal?: AbortSignal): Promise<Blob> {

@@ -3,12 +3,15 @@
 import {store} from '../models';
 import {server} from '../models';
 import {scraper} from '../models';
+import {ai} from '../models';
 
 export function CreateSite(arg1:store.Site):Promise<store.Site>;
 
 export function DeleteSite(arg1:number):Promise<void>;
 
 export function GenerateAPIToken():Promise<string>;
+
+export function GetAIConfig():Promise<store.AIConfig>;
 
 export function GetArticle(arg1:number):Promise<store.Article>;
 
@@ -24,6 +27,8 @@ export function IsQuitting():Promise<boolean>;
 
 export function IsServerRunning():Promise<boolean>;
 
+export function ListAIModels(arg1:string,arg2:string):Promise<Array<string>>;
+
 export function ListArticles(arg1:number):Promise<Array<store.ArticleSummary>>;
 
 export function ListSites():Promise<Array<store.Site>>;
@@ -38,7 +43,11 @@ export function RefreshSite(arg1:number):Promise<store.Site>;
 
 export function ReorderSites(arg1:Array<number>):Promise<Array<store.Site>>;
 
+export function SaveAIConfig(arg1:store.AIConfig):Promise<store.AIConfig>;
+
 export function SaveServerConfig(arg1:store.ServerConfig):Promise<store.ServerConfig>;
+
+export function SaveSiteAIPrompts(arg1:number,arg2:string,arg3:string):Promise<store.Site>;
 
 export function ShowMainWindow():Promise<void>;
 
@@ -49,6 +58,8 @@ export function StartTunnel():Promise<server.ServerStatus>;
 export function StopServer():Promise<server.ServerStatus>;
 
 export function StopTunnel():Promise<server.ServerStatus>;
+
+export function TestAIConnection(arg1:string,arg2:string,arg3:string):Promise<ai.TestResult>;
 
 export function TestSite(arg1:store.Site):Promise<scraper.TestSiteResult>;
 

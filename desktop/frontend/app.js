@@ -249,6 +249,14 @@ function fillSiteForm(site) {
   const testBox = $('test-result');
   testBox.hidden = true;
   testBox.classList.remove('error');
+
+  // Also populate per-site AI tab
+  $('site-ai-title').textContent = site ? `Site AI: ${site.name}` : 'Site AI Processing';
+  $('site-ai-title-prompt').value = site?.titleAiPrompt || '';
+  $('site-ai-content-prompt').value = site?.contentAiPrompt || '';
+  $('site-ai-title-prompt').disabled = !site?.id;
+  $('site-ai-content-prompt').disabled = !site?.id;
+  $('btn-save-site-ai').disabled = !site?.id;
 }
 
 function readSiteForm() {
@@ -265,6 +273,8 @@ function readSiteForm() {
     titleSelector: $('site-title-sel').value.trim(),
     contentSelector: $('site-content-sel').value.trim(),
     excludeKeywords: $('site-exclude-keywords').value.trim(),
+    titleAiPrompt: $('site-ai-title-prompt').value.trim(),
+    contentAiPrompt: $('site-ai-content-prompt').value.trim(),
     enabled: $('site-enabled').checked,
   };
 }
@@ -294,7 +304,7 @@ function renderArticles(articles) {
   }
   list.innerHTML = articles.map((a) => `
     <button type="button" class="list-item" data-aid="${a.id}">
-      <div class="title">${a.isRead ? '✓ ' : ''}${escapeHtml(a.title)}</div>
+      <div class="title">${a.isRead ? '✓ ' : ''}${a.aiTitle ? '<span class="ai-badge">AI</span>' : ''}${escapeHtml(a.aiTitle || a.title)}</div>
       <div class="meta"><span>${escapeHtml(a.publishedAt || '')}</span><span>${a.hasImage ? 'IMG' : ''}</span></div>
     </button>
   `).join('');
@@ -306,10 +316,13 @@ function renderArticles(articles) {
       $('article-preview').innerHTML = '<p class="muted">Extracting article body...</p>';
       try {
         const full = await backend().GetArticle(Number(el.dataset.aid));
+        const displayTitle = full.aiTitle || full.title;
+        const displayContent = full.aiContent || full.contentText || full.summary || '(empty)';
+        const aiTag = full.aiContent ? '<span class="ai-badge">AI</span>' : '';
         $('article-preview').innerHTML = `
-          <h4>${escapeHtml(full.title)}</h4>
+          <h4>${aiTag}${escapeHtml(displayTitle)}</h4>
           <div class="meta">${escapeHtml(full.publishedAt || '')} ${escapeHtml(full.url || '')}</div>
-          <div>${escapeHtml(full.contentText || full.summary || '(empty)')}</div>
+          <div>${escapeHtml(displayContent)}</div>
         `;
       } catch (err) {
         $('article-preview').innerHTML = `<p style="color:#b91c1c;">${escapeHtml(err)}</p>`;
@@ -517,6 +530,157 @@ $('btn-confirm-delete').addEventListener('click', async () => {
 
 $('btn-clear-logs').addEventListener('click', () => {
   $('log-output').textContent = '';
+});
+
+$('site-ai-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!selectedSiteId || !backend()) return;
+  const titlePrompt = $('site-ai-title-prompt').value.trim();
+  const contentPrompt = $('site-ai-content-prompt').value.trim();
+  const btn = $('btn-save-site-ai');
+  btn.disabled = true;
+  try {
+    const updated = await backend().SaveSiteAIPrompts(selectedSiteId, titlePrompt, contentPrompt);
+    const idx = sites.findIndex((s) => s.id === updated.id);
+    if (idx >= 0) sites[idx] = updated;
+    fillSiteForm(updated);
+    showToast(`Saved AI prompts for "${updated.name}"`, 'success');
+  } catch (err) {
+    showToast(`Failed to save Site AI: ${err}`, 'error');
+  } finally {
+    btn.disabled = !selectedSiteId;
+  }
+});
+
+function populateAIModels(models, selectedModel) {
+  const sel = $('ai-model');
+  const list = Array.isArray(models) ? [...models] : [];
+  if (selectedModel && !list.includes(selectedModel)) {
+    list.unshift(selectedModel);
+  }
+  if (!list.length) {
+    sel.innerHTML = '<option value="">(Select model after Refresh)</option>';
+    return;
+  }
+  sel.innerHTML = list.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+  if (selectedModel) {
+    sel.value = selectedModel;
+  }
+}
+
+function setAITestStatus(text, kind = '') {
+  const el = $('ai-test-status');
+  if (!el) return;
+  if (!text) {
+    el.hidden = true;
+    el.textContent = '';
+    el.className = 'ai-test-status';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = text;
+  el.className = `ai-test-status ${kind}`.trim();
+}
+
+$('btn-open-ai').addEventListener('click', async () => {
+  if (!backend()) return;
+  try {
+    const cfg = await backend().GetAIConfig();
+    $('ai-endpoint').value = cfg.endpoint || '';
+    $('ai-api-key').value = cfg.apiKey || '';
+    populateAIModels(cfg.model ? [cfg.model] : [], cfg.model || '');
+    const cps = cfg.customPrompts || [];
+    for (let i = 1; i <= 3; i += 1) {
+      const cp = cps[i - 1] || {};
+      $(`ai-cp${i}-name`).value = cp.name || '';
+      $(`ai-cp${i}-prompt`).value = cp.prompt || '';
+    }
+    setAITestStatus('');
+    $('ai-dialog').showModal();
+  } catch (err) {
+    showToast(`Failed to load AI config: ${err}`, 'error');
+  }
+});
+
+$('btn-close-ai').addEventListener('click', () => $('ai-dialog').close());
+
+$('btn-ai-refresh-models').addEventListener('click', async () => {
+  if (!backend()) return;
+  const endpoint = $('ai-endpoint').value.trim();
+  const apiKey = $('ai-api-key').value.trim();
+  if (!endpoint) {
+    setAITestStatus('Enter an endpoint address (e.g. localhost:11434) first.', 'error');
+    return;
+  }
+  const btn = $('btn-ai-refresh-models');
+  const prevModel = $('ai-model').value;
+  btn.disabled = true;
+  btn.textContent = 'Loading...';
+  setAITestStatus('Fetching model list...');
+  try {
+    const models = await backend().ListAIModels(endpoint, apiKey);
+    populateAIModels(models || [], prevModel && models?.includes(prevModel) ? prevModel : (models?.[0] || ''));
+    setAITestStatus(`Loaded ${models?.length || 0} model(s).`, 'ok');
+  } catch (err) {
+    setAITestStatus(`Failed to load models: ${err}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Refresh Models';
+  }
+});
+
+$('btn-ai-test').addEventListener('click', async () => {
+  if (!backend()) return;
+  const endpoint = $('ai-endpoint').value.trim();
+  const apiKey = $('ai-api-key').value.trim();
+  const model = $('ai-model').value.trim();
+  if (!endpoint) {
+    setAITestStatus('Enter an endpoint address first.', 'error');
+    return;
+  }
+  if (!model) {
+    setAITestStatus('Refresh and select a model before testing.', 'error');
+    return;
+  }
+  const btn = $('btn-ai-test');
+  btn.disabled = true;
+  btn.textContent = 'Testing...';
+  setAITestStatus('Testing AI connection...');
+  try {
+    const res = await backend().TestAIConnection(endpoint, apiKey, model);
+    if (res.ok) {
+      setAITestStatus(`OK (${res.model}, ${res.latencyMs}ms): ${res.reply || 'Connected'}`, 'ok');
+    } else {
+      setAITestStatus(`Failed: ${res.error || 'Unknown error'}`, 'error');
+    }
+  } catch (err) {
+    setAITestStatus(`Failed: ${err}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Test Connection';
+  }
+});
+
+$('ai-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!backend()) return;
+  const cfg = {
+    endpoint: $('ai-endpoint').value.trim(),
+    apiKey: $('ai-api-key').value.trim(),
+    model: $('ai-model').value.trim(),
+    customPrompts: [1, 2, 3].map((i) => ({
+      index: i,
+      name: $(`ai-cp${i}-name`).value.trim(),
+      prompt: $(`ai-cp${i}-prompt`).value.trim(),
+    })),
+  };
+  try {
+    await backend().SaveAIConfig(cfg);
+    $('ai-dialog').close();
+    showToast('AI settings saved', 'success');
+  } catch (err) {
+    showToast(`Failed to save AI settings: ${err}`, 'error');
+  }
 });
 
 $('btn-open-settings').addEventListener('click', async () => {

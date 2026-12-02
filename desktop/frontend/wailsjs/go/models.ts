@@ -1,3 +1,28 @@
+export namespace ai {
+	
+	export class TestResult {
+	    ok: boolean;
+	    model: string;
+	    reply: string;
+	    latencyMs: number;
+	    baseUrl: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TestResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.model = source["model"];
+	        this.reply = source["reply"];
+	        this.latencyMs = source["latencyMs"];
+	        this.baseUrl = source["baseUrl"];
+	    }
+	}
+
+}
+
 export namespace scraper {
 	
 	export class RefreshAllResult {
@@ -92,17 +117,72 @@ export namespace server {
 
 export namespace store {
 	
+	export class AICustomPrompt {
+	    index: number;
+	    name: string;
+	    prompt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AICustomPrompt(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.index = source["index"];
+	        this.name = source["name"];
+	        this.prompt = source["prompt"];
+	    }
+	}
+	export class AIConfig {
+	    endpoint: string;
+	    apiKey: string;
+	    model: string;
+	    customPrompts: AICustomPrompt[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AIConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.endpoint = source["endpoint"];
+	        this.apiKey = source["apiKey"];
+	        this.model = source["model"];
+	        this.customPrompts = this.convertValues(source["customPrompts"], AICustomPrompt);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class Article {
 	    id: number;
 	    siteId: number;
 	    siteName?: string;
 	    externalKey: string;
 	    title: string;
+	    aiTitle?: string;
 	    url: string;
 	    author: string;
 	    publishedAt: string;
 	    summary: string;
 	    contentText: string;
+	    aiContent?: string;
 	    imageUrl: string;
 	    isRead: boolean;
 	    fetchedAt: string;
@@ -118,11 +198,13 @@ export namespace store {
 	        this.siteName = source["siteName"];
 	        this.externalKey = source["externalKey"];
 	        this.title = source["title"];
+	        this.aiTitle = source["aiTitle"];
 	        this.url = source["url"];
 	        this.author = source["author"];
 	        this.publishedAt = source["publishedAt"];
 	        this.summary = source["summary"];
 	        this.contentText = source["contentText"];
+	        this.aiContent = source["aiContent"];
 	        this.imageUrl = source["imageUrl"];
 	        this.isRead = source["isRead"];
 	        this.fetchedAt = source["fetchedAt"];
@@ -132,6 +214,7 @@ export namespace store {
 	    id: number;
 	    siteId: number;
 	    title: string;
+	    aiTitle?: string;
 	    url: string;
 	    author: string;
 	    publishedAt: string;
@@ -149,6 +232,7 @@ export namespace store {
 	        this.id = source["id"];
 	        this.siteId = source["siteId"];
 	        this.title = source["title"];
+	        this.aiTitle = source["aiTitle"];
 	        this.url = source["url"];
 	        this.author = source["author"];
 	        this.publishedAt = source["publishedAt"];
@@ -192,6 +276,8 @@ export namespace store {
 	    titleSelector: string;
 	    contentSelector: string;
 	    excludeKeywords: string;
+	    titleAiPrompt: string;
+	    contentAiPrompt: string;
 	    refreshIntervalMin: number;
 	    maxArticles: number;
 	    enabled: boolean;
@@ -218,6 +304,8 @@ export namespace store {
 	        this.titleSelector = source["titleSelector"];
 	        this.contentSelector = source["contentSelector"];
 	        this.excludeKeywords = source["excludeKeywords"];
+	        this.titleAiPrompt = source["titleAiPrompt"];
+	        this.contentAiPrompt = source["contentAiPrompt"];
 	        this.refreshIntervalMin = source["refreshIntervalMin"];
 	        this.maxArticles = source["maxArticles"];
 	        this.enabled = source["enabled"];

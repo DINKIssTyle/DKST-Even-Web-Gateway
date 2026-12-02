@@ -14,6 +14,10 @@ export function GenerateAPIToken() {
   return window['go']['main']['App']['GenerateAPIToken']();
 }
 
+export function GetAIConfig() {
+  return window['go']['main']['App']['GetAIConfig']();
+}
+
 export function GetArticle(arg1) {
   return window['go']['main']['App']['GetArticle'](arg1);
 }
@@ -40,6 +44,10 @@ export function IsQuitting() {
 
 export function IsServerRunning() {
   return window['go']['main']['App']['IsServerRunning']();
+}
+
+export function ListAIModels(arg1, arg2) {
+  return window['go']['main']['App']['ListAIModels'](arg1, arg2);
 }
 
 export function ListArticles(arg1) {
@@ -70,8 +78,16 @@ export function ReorderSites(arg1) {
   return window['go']['main']['App']['ReorderSites'](arg1);
 }
 
+export function SaveAIConfig(arg1) {
+  return window['go']['main']['App']['SaveAIConfig'](arg1);
+}
+
 export function SaveServerConfig(arg1) {
   return window['go']['main']['App']['SaveServerConfig'](arg1);
+}
+
+export function SaveSiteAIPrompts(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveSiteAIPrompts'](arg1, arg2, arg3);
 }
 
 export function ShowMainWindow() {
@@ -92,6 +108,10 @@ export function StopServer() {
 
 export function StopTunnel() {
   return window['go']['main']['App']['StopTunnel']();
+}
+
+export function TestAIConnection(arg1, arg2, arg3) {
+  return window['go']['main']['App']['TestAIConnection'](arg1, arg2, arg3);
 }
 
 export function TestSite(arg1) {

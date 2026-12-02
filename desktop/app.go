@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dkst-even-web-gateway/internal/ai"
 	"dkst-even-web-gateway/internal/autostart"
 	"dkst-even-web-gateway/internal/scraper"
 	"dkst-even-web-gateway/internal/server"
@@ -368,4 +369,69 @@ func (a *App) GetLogs() []string {
 	out := make([]string, len(a.logs))
 	copy(out, a.logs)
 	return out
+}
+
+func (a *App) GetAIConfig() (store.AIConfig, error) {
+	if a.store == nil {
+		return store.DefaultAIConfig(), errAppNotReady
+	}
+	return a.store.GetAIConfig()
+}
+
+func (a *App) SaveAIConfig(cfg store.AIConfig) (store.AIConfig, error) {
+	if a.store == nil {
+		return cfg, errAppNotReady
+	}
+	saved, err := a.store.SaveAIConfig(cfg)
+	if err != nil {
+		return saved, err
+	}
+	a.appendLog("AI config saved")
+	return saved, nil
+}
+
+func (a *App) ListAIModels(endpoint string, apiKey string) ([]string, error) {
+	if a.scraper == nil {
+		return nil, errAppNotReady
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return a.scraper.AIClient().ListModels(ctx, ai.Config{
+		Endpoint: endpoint,
+		APIKey:   apiKey,
+	})
+}
+
+func (a *App) TestAIConnection(endpoint string, apiKey string, model string) (ai.TestResult, error) {
+	if a.scraper == nil {
+		return ai.TestResult{}, errAppNotReady
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	res, err := a.scraper.AIClient().TestConnection(ctx, ai.Config{
+		Endpoint: endpoint,
+		APIKey:   apiKey,
+		Model:    model,
+	})
+	if err != nil {
+		a.appendLog("AI test failed: " + err.Error())
+		return res, err
+	}
+	a.appendLog(fmt.Sprintf("AI test OK (%s, %dms)", res.Model, res.LatencyMs))
+	return res, nil
+}
+
+func (a *App) SaveSiteAIPrompts(siteID int64, titlePrompt string, contentPrompt string) (store.Site, error) {
+	if a.store == nil {
+		return store.Site{}, errAppNotReady
+	}
+	updated, err := a.store.UpdateSiteAIPrompts(siteID, titlePrompt, contentPrompt)
+	if err != nil {
+		return store.Site{}, err
+	}
+	a.appendLog("Site AI prompts saved: " + updated.Name)
+	if a.scraper != nil && updated.TitleAIPrompt != "" {
+		a.scraper.ProcessSiteAITitlesAsync(updated.ID)
+	}
+	return updated, nil
 }

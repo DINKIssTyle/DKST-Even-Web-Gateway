@@ -1,7 +1,7 @@
 import './styles.css';
-import { GatewayClient } from './api.ts';
+import { GatewayClient, type AIStatusResponse } from './api.ts';
 import { BRIGHTNESS_STEPS, IMAGE_SCALE_STEPS, type Brightness, type ImageScale } from './appearance.ts';
-import { GlassesDisplay, type GlassesFrame, type GlassesStatusKey } from './glasses.ts';
+import { GlassesDisplay, type GlassesFrame, type GlassesMenuItem, type GlassesStatusKey } from './glasses.ts';
 import { t, type I18nKey } from './i18n.ts';
 import { SettingsStore } from './native-settings.ts';
 import { nativeTimers } from './native-timers.ts';
@@ -17,8 +17,19 @@ const settingsStore = new SettingsStore();
 const nav = new NavigationState();
 const api = new GatewayClient(() => ({ serverUrl: settings.serverUrl, apiToken: settings.apiToken }));
 
+const MENU_ID_AI = 1;
+const MENU_ID_ORIGINAL = 2;
+const MENU_ID_STOP_AI = 3;
+
 let serverConnected = false;
 let serverMessage = '';
+let aiStatus: AIStatusResponse = { enabled: false, model: '', customPrompts: [] };
+let aiBusy = false;
+let aiDotStep = 1;
+let aiAnimTimer: ReturnType<typeof setInterval> | undefined;
+let aiNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+let aiAbortController: AbortController | null = null;
+let aiGeneration = 0;
 let glassesStatus: GlassesStatusKey = 'glassesWaiting';
 let glassesDiag = '';
 let batteryLevel: number | undefined;
@@ -42,6 +53,7 @@ const glasses = new GlassesDisplay(
   {
     onListSelect: (index) => void handleListSelect(index),
     onListLongPress: (index) => void handleListLongPress(index),
+    onMenuClick: (itemID) => handleMenuClick(itemID),
     onReaderTap: () => handleReaderTap(),
     onReaderScroll: (delta) => handleReaderScroll(delta),
     onBackOrExit: () => handleBackOrExit(),
@@ -64,6 +76,7 @@ glasses.onBridgeReady = async (bridge) => {
 
 glasses.onBeforeExit = async () => {
   stopAutoScroll();
+  cancelAIRequest(false);
   cancelArticlePhoto(true);
   await settingsStore.flush();
 };
@@ -219,16 +232,153 @@ function cancelNavRequest() {
   }
 }
 
+async function refreshAIStatus(signal?: AbortSignal) {
+  try {
+    const st = await api.getAIStatus(signal);
+    aiStatus = {
+      enabled: Boolean(st?.enabled),
+      model: st?.model || '',
+      customPrompts: Array.isArray(st?.customPrompts) ? st.customPrompts : [],
+    };
+  } catch {
+    aiStatus = { enabled: false, model: '', customPrompts: [] };
+  }
+}
+
+function stopAIAnimation() {
+  if (aiAnimTimer) {
+    nativeTimers.clearInterval(aiAnimTimer);
+    aiAnimTimer = undefined;
+  }
+  aiBusy = false;
+}
+
+function startAIAnimation() {
+  stopAIAnimation();
+  if (aiNoticeTimer) {
+    nativeTimers.clearTimeout(aiNoticeTimer);
+    aiNoticeTimer = undefined;
+  }
+  aiBusy = true;
+  aiDotStep = 1;
+  aiAnimTimer = nativeTimers.setInterval(() => {
+    if (!aiBusy) {
+      stopAIAnimation();
+      return;
+    }
+    aiDotStep = (aiDotStep % 3) + 1;
+    syncGlasses(false);
+    syncStatusAndPreview();
+  }, 700);
+}
+
+function cancelAIRequest(showNotice = true, forceForeground = false) {
+  const wasBusy = aiBusy || Boolean(aiAbortController);
+  aiGeneration += 1;
+  if (aiAbortController) {
+    aiAbortController.abort();
+    aiAbortController = null;
+  }
+  stopAIAnimation();
+  if (!wasBusy) return;
+  if (showNotice) {
+    nav.message = t(settings.language, 'aiCancelled');
+    if (aiNoticeTimer) nativeTimers.clearTimeout(aiNoticeTimer);
+    aiNoticeTimer = nativeTimers.setTimeout(() => {
+      aiNoticeTimer = undefined;
+      if (nav.message === t(settings.language, 'aiCancelled')) {
+        nav.message = '';
+        syncGlasses(false);
+        syncStatusAndPreview();
+      }
+    }, 2500);
+  }
+  syncGlasses(forceForeground);
+  syncStatusAndPreview();
+}
+
+function handleMenuClick(itemID: number, forceForeground = false) {
+  if (itemID === MENU_ID_STOP_AI) {
+    cancelAIRequest(true, forceForeground);
+    return;
+  }
+  if (itemID === MENU_ID_ORIGINAL) {
+    if (nav.restoreOriginalArticle()) {
+      syncGlasses(forceForeground);
+      syncStatusAndPreview();
+    }
+    return;
+  }
+  if (itemID === MENU_ID_AI) {
+    if (aiBusy) {
+      cancelAIRequest(true, forceForeground);
+      return;
+    }
+    if (!aiStatus.enabled) {
+      nav.message = t(settings.language, 'aiNotConfigured');
+      syncGlasses(forceForeground);
+      syncStatusAndPreview();
+      return;
+    }
+    if (nav.openAIMenu()) {
+      syncGlasses(forceForeground);
+      syncStatusAndPreview();
+    }
+  }
+}
+
+async function runAIAction(action: string, forceForeground = false) {
+  if (!nav.currentArticle || nav.helpMode) return;
+  const articleId = nav.currentArticle.id;
+  stopAutoScroll();
+  nav.screen = 'reader';
+  nav.message = '';
+
+  cancelAIRequest(false);
+  const gen = ++aiGeneration;
+  const controller = new AbortController();
+  aiAbortController = controller;
+  startAIAnimation();
+  syncGlasses(forceForeground);
+  syncStatusAndPreview();
+
+  try {
+    const res = await api.runArticleAI(articleId, action, settings.language, controller.signal);
+    if (gen !== aiGeneration) return;
+    stopAIAnimation();
+    aiAbortController = null;
+    nav.applyAIResult(res.label || 'AI', res.title, res.contentText);
+    syncGlasses(forceForeground);
+    syncStatusAndPreview();
+  } catch (err) {
+    if (gen !== aiGeneration) return;
+    stopAIAnimation();
+    aiAbortController = null;
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    if (!isAbort) {
+      const msg = err instanceof Error ? err.message : String(err);
+      nav.message = msg;
+      serverMessage = msg;
+    }
+    syncGlasses(forceForeground);
+    syncStatusAndPreview();
+  }
+}
+
 function handleBackOrExit(forceForeground = false): boolean {
+  if (aiBusy) {
+    cancelAIRequest(true, forceForeground);
+    return true;
+  }
   stopAutoScroll();
   cancelNavRequest();
   nav.loading = false;
   nav.refreshing = false;
   nav.message = '';
-  const wasReader = nav.screen === 'reader';
+  const wasReader = nav.screen === 'reader' && !nav.aiViewActive;
   const wentBack = nav.goBack();
   if (wentBack) {
-    if (wasReader) cancelArticlePhoto(true);
+    if (wasReader && nav.screen !== 'reader') cancelArticlePhoto(true);
     syncGlasses(forceForeground);
     syncStatusAndPreview();
   }
@@ -263,6 +413,13 @@ async function handleListSelect(listIndex: number) {
     const site = nav.sites[entry.itemIndex];
     if (!site) return;
     await openSite(site.id);
+    return;
+  }
+
+  if (nav.screen === 'ai_menu') {
+    if (entry.kind === 'ai_action' && entry.action) {
+      await runAIAction(entry.action);
+    }
     return;
   }
 
@@ -343,7 +500,7 @@ async function refreshCurrentSiteArticles() {
   syncGlasses();
   syncStatusAndPreview();
   try {
-    const res = await api.refreshSite(siteId, signal);
+    const [res] = await Promise.all([api.refreshSite(siteId, signal), refreshAIStatus(signal)]);
     if (gen !== navGeneration) return;
     nav.enterSite(res.site, res.articles);
     serverConnected = true;
@@ -366,6 +523,7 @@ async function refreshCurrentSiteArticles() {
 async function loadSites(isRefresh = false) {
   if (!settings.serverUrl) return;
   const { gen, signal } = beginNavRequest();
+  cancelAIRequest(false);
   cancelArticlePhoto(true);
   nav.loading = true;
   nav.refreshing = isRefresh;
@@ -374,7 +532,7 @@ async function loadSites(isRefresh = false) {
   syncGlasses();
   syncStatusAndPreview();
   try {
-    const sites = await api.listSites(signal);
+    const [sites] = await Promise.all([api.listSites(signal), refreshAIStatus(signal)]);
     if (gen !== navGeneration) return;
     serverConnected = true;
     serverMessage = `${t(settings.language, 'statusReady')} (${sites.length})`;
@@ -397,13 +555,14 @@ async function loadSites(isRefresh = false) {
 
 async function openSite(siteId: number) {
   const { gen, signal } = beginNavRequest();
+  cancelAIRequest(false);
   cancelArticlePhoto(true);
   nav.loading = true;
   nav.message = '';
   syncGlasses();
   syncStatusAndPreview();
   try {
-    const res = await api.listArticles(siteId, 60, 0, signal);
+    const [res] = await Promise.all([api.listArticles(siteId, 60, 0, signal), refreshAIStatus(signal)]);
     if (gen !== navGeneration) return;
     nav.enterSite(res.site, res.articles);
     serverConnected = true;
@@ -423,13 +582,14 @@ async function openSite(siteId: number) {
 
 async function openArticle(articleId: number, resumeAutoScroll = false, forceForeground = false) {
   const { gen, signal } = beginNavRequest();
+  cancelAIRequest(false);
   cancelArticlePhoto(true);
   nav.loading = true;
   nav.message = '';
   syncGlasses(forceForeground);
   syncStatusAndPreview();
   try {
-    const detail = await api.getArticle(articleId, signal);
+    const [detail] = await Promise.all([api.getArticle(articleId, signal), refreshAIStatus(signal)]);
     if (gen !== navGeneration) return;
     nav.openArticle(detail, settings.imageMode === 'cover');
     void api.markRead(articleId).catch(() => {});
@@ -562,6 +722,30 @@ function buildFrame(): GlassesFrame {
     };
   }
 
+  if (nav.screen === 'ai_menu') {
+    listEntries = nav.buildAIMenuEntries(
+      t(lang, 'aiTranslate'),
+      t(lang, 'aiSummarize'),
+      aiStatus.customPrompts,
+      t(lang, 'aiCustomPrompt'),
+    );
+    return {
+      mode: 'ai_menu',
+      headerLeft: t(lang, 'aiMenuTitle'),
+      time,
+      battery,
+      listKey: `ai_menu:${lang}:${listEntries.map((e) => e.label).join('|')}`,
+      listItems: listEntries.map((e) => e.label),
+      visibleLines: settings.visibleLines,
+      showImages: settings.showImages,
+      imageScale: settings.imageScale,
+      photo: [],
+      headerBrightness: settings.headerBrightness,
+      titleBrightness: settings.titleBrightness,
+      bodyBrightness: settings.bodyBrightness,
+    };
+  }
+
   if (nav.screen === 'articles') {
     const emptyLabel = nav.loading ? busyLabel : nav.message || t(lang, 'noArticles');
     const headerLeft = nav.loading
@@ -576,7 +760,7 @@ function buildFrame(): GlassesFrame {
       headerLeft,
       time,
       battery,
-      listKey: `articles:${nav.selectedSite?.id}:${nav.articleOffset}:${nav.articles.map((a) => `${a.id}:${a.isRead ? 1 : 0}`).join(',')}${stateTag}`,
+      listKey: `articles:${nav.selectedSite?.id}:${nav.articleOffset}:${nav.articles.map((a) => `${a.id}:${a.isRead ? 1 : 0}:${a.aiTitle || ''}`).join(',')}${stateTag}`,
       listItems: listEntries.map((e) => e.label),
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,
@@ -593,14 +777,32 @@ function buildFrame(): GlassesFrame {
   const linesCount = currentVisibleLines();
   const progress = nav.readerProgress(linesCount, hasCoverPage());
   const autoTag = nav.autoScrolling ? ` ${t(lang, 'autoOn')}` : '';
+  const aiPrefix = nav.aiViewActive ? `[${nav.aiViewLabel || 'AI'}] ` : '';
+  const readerHeaderLeft = aiBusy
+    ? `${t(lang, 'aiProcessing')}${'.'.repeat(aiDotStep)}`
+    : nav.message
+      ? nav.message
+      : `${aiPrefix}${progress}${autoTag}`;
+  const menuItems: GlassesMenuItem[] = [];
+  if (!nav.helpMode && aiStatus.enabled) {
+    if (aiBusy) {
+      menuItems.push({ itemID: MENU_ID_STOP_AI, itemName: t(lang, 'aiStop') });
+    } else {
+      menuItems.push({ itemID: MENU_ID_AI, itemName: t(lang, 'aiBtn') });
+      if (nav.aiViewActive) {
+        menuItems.push({ itemID: MENU_ID_ORIGINAL, itemName: t(lang, 'aiOriginal') });
+      }
+    }
+  }
   return {
     mode: 'reader',
-    headerLeft: `${progress}${autoTag}`,
+    headerLeft: readerHeaderLeft,
     time,
     battery,
     articleId: String(nav.currentArticle?.id ?? ''),
-    title: nav.currentArticle?.title || '',
+    title: nav.currentArticle?.aiTitle?.trim() || nav.currentArticle?.title || '',
     body: coverOnly ? '' : nav.readerBodyText(linesCount),
+    menuItems,
     visibleLines: linesCount,
     coverOnly,
     showImages: showPhoto,
@@ -691,6 +893,7 @@ function mountUI() {
           <button id="btn-back" class="btn"></button>
           <button id="btn-prev" class="btn">▲</button>
           <button id="btn-auto" class="btn"></button>
+          <button id="btn-ai" class="btn"></button>
           <button id="btn-next" class="btn">▼</button>
         </div>
         <div id="glasses-diag" class="hint" hidden></div>
@@ -786,9 +989,10 @@ function mountUI() {
     const token = (inpToken?.value ?? '').trim();
     settings = sanitizeSettings({ ...settings, serverUrl: url, apiToken: token });
     try {
-      const h = await api.health();
+      const [h] = await Promise.all([api.health(), refreshAIStatus()]);
       serverConnected = true;
       serverMessage = `${h.name} v${h.version} · ${h.siteCount} sites`;
+      syncGlasses();
     } catch (err) {
       serverConnected = false;
       serverMessage = err instanceof Error ? err.message : String(err);
@@ -821,6 +1025,13 @@ function mountUI() {
   root.querySelector('#btn-auto')?.addEventListener('click', () => {
     if (nav.autoScrolling) stopAutoScroll();
     else startAutoScroll();
+  });
+  root.querySelector('#btn-ai')?.addEventListener('click', () => {
+    if (aiBusy) {
+      cancelAIRequest(true, true);
+    } else {
+      handleMenuClick(MENU_ID_AI, true);
+    }
   });
 
   root.querySelector('#sel-lang')?.addEventListener('change', (e) => {
@@ -991,6 +1202,13 @@ function syncStatusAndPreview() {
     btnAuto.textContent = nav.autoScrolling ? tr('autoOn') : tr('autoOff');
     btnAuto.className = `btn ${nav.autoScrolling ? 'active' : ''}`.trim();
     btnAuto.disabled = nav.screen !== 'reader';
+  }
+
+  const btnAI = document.getElementById('btn-ai') as HTMLButtonElement | null;
+  if (btnAI) {
+    btnAI.textContent = aiBusy ? tr('aiStop') : tr('aiBtn');
+    btnAI.className = `btn ${aiBusy ? 'active' : ''}`.trim();
+    btnAI.disabled = !aiBusy && (nav.screen !== 'reader' || nav.helpMode || !aiStatus.enabled);
   }
 
   const diagEl = document.getElementById('glasses-diag');

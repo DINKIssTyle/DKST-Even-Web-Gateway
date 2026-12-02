@@ -155,3 +155,66 @@ test('cover page mode shows cover as page 1, transitions to body on scroll down,
   // Scroll up from cover -> returns false (caller navigates to previous article)
   assert.equal(nav.scrollReader(-1, 8, 'page', true), false);
 });
+
+test('AI menu flow: reader -> ai_menu -> applyAIResult -> goBack restores original -> goBack returns to articles', () => {
+  const nav = new NavigationState();
+  const site = { id: 1, name: 'News', url: 'https://news.example', kind: 'rss', articleCount: 1, unreadCount: 1, lastFetchedAt: '', lastError: '' };
+  nav.setSites([site]);
+  nav.enterSite(site, [
+    { id: 50, siteId: 1, title: 'Original Title', url: 'https://news.example/50', author: '', publishedAt: '', summary: '', hasImage: false, hasContent: true, isRead: false },
+  ]);
+  nav.openArticle({
+    id: 50,
+    siteId: 1,
+    title: 'Original Title',
+    url: 'https://news.example/50',
+    author: '',
+    publishedAt: '',
+    summary: '',
+    contentText: 'Original body text.',
+    imageUrl: '',
+    isRead: false,
+  });
+
+  // Open AI menu
+  assert.equal(nav.openAIMenu(), true);
+  assert.equal(nav.screen, 'ai_menu');
+
+  const entries = nav.buildAIMenuEntries(
+    '한국어로 번역',
+    '내용 요약',
+    [
+      { index: 1, name: '3줄 요약', enabled: true },
+      { index: 2, name: '', enabled: false },
+      { index: 3, name: '', enabled: true },
+    ],
+    '사용자 지정 프롬프트',
+  );
+  assert.equal(entries.length, 4);
+  assert.equal(entries[0].action, 'translate');
+  assert.equal(entries[1].action, 'summarize');
+  assert.equal(entries[2].action, 'custom1');
+  assert.equal(entries[2].label, '3줄 요약');
+  assert.equal(entries[3].action, 'custom3');
+  assert.equal(entries[3].label, '사용자 지정 프롬프트 3');
+
+  // Back from ai_menu returns to reader
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'reader');
+
+  // Apply AI result
+  nav.applyAIResult('AI', 'Original Title', 'Translated body text.');
+  assert.equal(nav.screen, 'reader');
+  assert.equal(nav.aiViewActive, true);
+  assert.equal(nav.readerBodyText(4), 'Translated body text.');
+
+  // First goBack restores original article
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'reader');
+  assert.equal(nav.aiViewActive, false);
+  assert.equal(nav.readerBodyText(4), 'Original body text.');
+
+  // Second goBack returns to articles list
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'articles');
+});

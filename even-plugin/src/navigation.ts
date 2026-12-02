@@ -1,14 +1,15 @@
-import type { GatewayArticleDetail, GatewayArticleSummary, GatewaySite } from './api.ts';
+import type { AICustomPromptInfo, GatewayArticleDetail, GatewayArticleSummary, GatewaySite } from './api.ts';
 import { truncateListItem, visibleText, wrapLines } from './display-lines.ts';
 
-export type ScreenMode = 'sites' | 'articles' | 'reader';
+export type ScreenMode = 'sites' | 'articles' | 'reader' | 'ai_menu';
 
 export const PAGE_SIZE = 16;
 
 export interface ListEntry {
-  kind: 'item' | 'prev' | 'next' | 'help';
+  kind: 'item' | 'prev' | 'next' | 'help' | 'ai_action';
   label: string;
   itemIndex?: number;
+  action?: string;
 }
 
 export interface NavigationSnapshot {
@@ -34,6 +35,9 @@ export class NavigationState {
   articles: GatewayArticleSummary[] = [];
   articleOffset = 0;
   currentArticle?: GatewayArticleDetail;
+  originalArticle?: GatewayArticleDetail;
+  aiViewActive = false;
+  aiViewLabel = '';
   helpMode = false;
   showingCover = false;
   bodyLines: string[] = [];
@@ -61,15 +65,68 @@ export class NavigationState {
 
   openArticle(article: GatewayArticleDetail, startWithCover = false) {
     this.helpMode = false;
+    this.aiViewActive = false;
+    this.aiViewLabel = '';
+    this.originalArticle = undefined;
     this.currentArticle = article;
     this.showingCover = startWithCover && Boolean(article.imageUrl);
-    const body = article.contentText?.trim() || article.summary?.trim() || article.title;
+    const displayTitle = article.aiTitle?.trim() || article.title;
+    const body = article.aiContent?.trim() || article.contentText?.trim() || article.summary?.trim() || displayTitle;
     const prefix = article.publishedAt ? `${article.publishedAt} | ` : '';
     this.bodyLines = wrapLines(`${prefix}${body}`);
     this.lineOffset = 0;
     this.autoScrolling = false;
     this.message = '';
     this.screen = 'reader';
+  }
+
+  openAIMenu(): boolean {
+    if (this.screen !== 'reader' || this.helpMode || !this.currentArticle) return false;
+    this.autoScrolling = false;
+    this.message = '';
+    this.screen = 'ai_menu';
+    return true;
+  }
+
+  applyAIResult(label: string, title: string, contentText: string) {
+    if (!this.currentArticle) return;
+    if (!this.originalArticle) {
+      this.originalArticle = { ...this.currentArticle };
+    }
+    this.aiViewActive = true;
+    this.aiViewLabel = label || 'AI';
+    this.showingCover = false;
+    this.currentArticle = {
+      ...this.currentArticle,
+      title: title || this.currentArticle.title,
+      aiTitle: undefined,
+      contentText,
+      aiContent: undefined,
+    };
+    this.bodyLines = wrapLines(contentText || title || ' ');
+    this.lineOffset = 0;
+    this.autoScrolling = false;
+    this.message = '';
+    this.screen = 'reader';
+  }
+
+  restoreOriginalArticle(): boolean {
+    if (!this.aiViewActive || !this.originalArticle) return false;
+    const orig = this.originalArticle;
+    this.originalArticle = undefined;
+    this.aiViewActive = false;
+    this.aiViewLabel = '';
+    this.currentArticle = orig;
+    this.showingCover = false;
+    const displayTitle = orig.aiTitle?.trim() || orig.title;
+    const body = orig.aiContent?.trim() || orig.contentText?.trim() || orig.summary?.trim() || displayTitle;
+    const prefix = orig.publishedAt ? `${orig.publishedAt} | ` : '';
+    this.bodyLines = wrapLines(`${prefix}${body}`);
+    this.lineOffset = 0;
+    this.autoScrolling = false;
+    this.message = '';
+    this.screen = 'reader';
+    return true;
   }
 
   openHelp(title: string, body: string) {
@@ -98,11 +155,18 @@ export class NavigationState {
   goBack(): boolean {
     this.autoScrolling = false;
     this.message = '';
+    if (this.screen === 'ai_menu') {
+      this.screen = 'reader';
+      return true;
+    }
     if (this.screen === 'reader') {
       if (this.helpMode) {
         this.helpMode = false;
         this.currentArticle = undefined;
         this.screen = 'sites';
+        return true;
+      }
+      if (this.aiViewActive && this.restoreOriginalArticle()) {
         return true;
       }
       if (this.currentArticle) {
@@ -213,12 +277,34 @@ export class NavigationState {
 
   buildArticleListEntries(prevLabel: string, nextLabel: string, emptyLabel: string): ListEntry[] {
     return paginateFromOffset(
-      this.articles.map((a) => `${a.isRead ? '* ' : ''}${a.title}`),
+      this.articles.map((a) => `${a.isRead ? '* ' : ''}${a.aiTitle?.trim() || a.title}`),
       this.articleOffset,
       prevLabel,
       nextLabel,
       emptyLabel,
     );
+  }
+
+  buildAIMenuEntries(
+    translateLabel: string,
+    summarizeLabel: string,
+    customPrompts: AICustomPromptInfo[],
+    customFallbackPrefix: string,
+  ): ListEntry[] {
+    const entries: ListEntry[] = [
+      { kind: 'ai_action', action: 'translate', label: truncateListItem(translateLabel) },
+      { kind: 'ai_action', action: 'summarize', label: truncateListItem(summarizeLabel) },
+    ];
+    for (const cp of customPrompts) {
+      if (!cp.enabled) continue;
+      const name = cp.name?.trim() || `${customFallbackPrefix} ${cp.index}`;
+      entries.push({
+        kind: 'ai_action',
+        action: `custom${cp.index}`,
+        label: truncateListItem(name),
+      });
+    }
+    return entries;
   }
 
   snapshot(): NavigationSnapshot {

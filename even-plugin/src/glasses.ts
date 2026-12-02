@@ -4,6 +4,8 @@ import {
   ImageRawDataUpdate,
   ListContainerProperty,
   ListItemContainerProperty,
+  MenuContainerProperty,
+  MenuItemProperty,
   OsEventTypeList,
   RebuildPageContainer,
   TextContainerProperty,
@@ -19,6 +21,11 @@ import { nativeTimers } from './native-timers.ts';
 import { BODY_Y, coverPhotoGeometry, inlineBodyY, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
 import type { ScreenMode } from './navigation.ts';
 
+export interface GlassesMenuItem {
+  itemID: number;
+  itemName: string;
+}
+
 export interface GlassesFrame {
   mode: ScreenMode;
   headerLeft: string;
@@ -31,6 +38,7 @@ export interface GlassesFrame {
   articleId?: string;
   title?: string;
   body?: string;
+  menuItems?: GlassesMenuItem[];
   visibleLines: number;
   coverOnly?: boolean;
   showImages: boolean;
@@ -44,6 +52,7 @@ export interface GlassesFrame {
 export interface GlassesActions {
   onListSelect(index: number): void;
   onListLongPress(index: number): void;
+  onMenuClick?(itemID: number): void;
   onReaderTap(): void;
   onReaderScroll(delta: -1 | 1): void;
   onBackOrExit(): boolean; // returns true if handled as back, false to exit app
@@ -51,6 +60,19 @@ export interface GlassesActions {
 }
 
 export type GlassesStatusKey = 'glassesWaiting' | 'glassesConnecting' | 'glassesConnected' | 'glassesError';
+
+const utf8Encoder = new TextEncoder();
+
+function truncateMenuItemName(name: string, maxBytes = 32): string {
+  const clean = (name || 'Menu').trim();
+  if (utf8Encoder.encode(clean).length <= maxBytes) return clean;
+  let out = '';
+  for (const ch of clean) {
+    if (utf8Encoder.encode(out + ch).length > maxBytes) break;
+    out += ch;
+  }
+  return out || 'AI';
+}
 
 export class GlassesDisplay {
   onBridgeReady?: (bridge: EvenAppBridge) => Promise<void>;
@@ -178,6 +200,11 @@ export class GlassesDisplay {
             this.reportDiag('input recovered fg');
           }
 
+          if (event.menuItemClickEvent && typeof event.menuItemClickEvent.itemID === 'number') {
+            this.actions.onMenuClick?.(event.menuItemClickEvent.itemID);
+            return;
+          }
+
           if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
             const handledBack = this.actions.onBackOrExit();
             if (!handledBack) {
@@ -188,7 +215,7 @@ export class GlassesDisplay {
           }
 
           const currentMode = this.latest?.mode ?? 'sites';
-          if (currentMode === 'sites' || currentMode === 'articles') {
+          if (currentMode === 'sites' || currentMode === 'articles' || currentMode === 'ai_menu') {
             if (typeof event.listEvent?.currentSelectItemIndex === 'number') {
               this.lastListIndex = event.listEvent.currentSelectItemIndex;
             }
@@ -326,7 +353,8 @@ export class GlassesDisplay {
 
   private signatureOf(frame: GlassesFrame): string {
     if (frame.mode === 'reader') {
-      return `reader:${frame.coverOnly ? 'cover' : frame.visibleLines}:${frame.showImages}:${frame.imageScale}`;
+      const menuSig = (frame.menuItems || []).map((m) => `${m.itemID}:${m.itemName}`).join(',');
+      return `reader:${frame.coverOnly ? 'cover' : frame.visibleLines}:${frame.showImages}:${frame.imageScale}:${menuSig}`;
     }
     return `list:${frame.mode}:${frame.listKey ?? ''}`;
   }
@@ -334,7 +362,7 @@ export class GlassesDisplay {
   private buildLayout(frame: GlassesFrame) {
     const header = buildHeaderLayout(frame.headerLeft, frame.time, frame.battery);
 
-    if (frame.mode === 'sites' || frame.mode === 'articles') {
+    if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu') {
       const items = (frame.listItems?.length ? frame.listItems : [' '])
         .slice(0, 20)
         .map((label) => truncateListItem(label));
@@ -464,6 +492,18 @@ export class GlassesDisplay {
         }).toJson(),
       );
     }
+    const menuObject =
+      frame.menuItems && frame.menuItems.length > 0
+        ? new MenuContainerProperty({
+            menuItems: frame.menuItems.slice(0, 10).map(
+              (m) =>
+                new MenuItemProperty({
+                  itemID: m.itemID,
+                  itemName: truncateMenuItemName(m.itemName),
+                }),
+            ),
+          }).toJson()
+        : undefined;
     return {
       containerTotalNum: textObjects.length + (frame.showImages ? 1 : 0),
       textObject: textObjects,
@@ -480,6 +520,7 @@ export class GlassesDisplay {
             },
           ]
         : [],
+      ...(menuObject ? { menuObject } : {}),
     };
   }
 
@@ -505,7 +546,7 @@ export class GlassesDisplay {
       this.reportDiag(`rebuild=${ok} mode=${frame.mode} items=${frame.listItems?.length ?? 0}`);
       if (!ok) throw new Error('Layout rebuild failed');
       this.layoutSignature = sig;
-      if (frame.mode === 'sites' || frame.mode === 'articles') {
+      if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu') {
         this.lastListIndex = 0;
       }
       this.syncCacheFromFrame(frame);

@@ -149,6 +149,36 @@ async function setupMockHost(page: Page, opts: HostOptions = {}) {
       });
       return;
     }
+    if (pathname === '/api/ai/status') {
+      await route.fulfill({
+        status: 200,
+        headers: corsHeaders,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          enabled: true,
+          model: 'test-llm',
+          customPrompts: [
+            { index: 1, name: '3줄 요약', enabled: true },
+            { index: 2, name: '', enabled: false },
+            { index: 3, name: '', enabled: false },
+          ],
+        }),
+      });
+      return;
+    }
+    if (pathname === '/api/articles/10/ai') {
+      await route.fulfill({
+        status: 200,
+        headers: corsHeaders,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          title: MOCK_ARTICLE_DETAIL.title,
+          contentText: 'AI 번역 결과 본문입니다.',
+          label: 'AI',
+        }),
+      });
+      return;
+    }
     if (pathname === '/api/sites') {
       await route.fulfill({
         status: 200,
@@ -378,4 +408,52 @@ test('mobile layout renders cleanly without horizontal overflow and interaction 
   });
   expect(guardCheck.headerPrevented).toBe(true);
   expect(guardCheck.inputPrevented).toBe(false);
+});
+
+test('reader rebuildPageContainer attaches menuObject and menuItemClickEvent opens AI menu', async ({ page }) => {
+  await setupMockHost(page, {
+    initialStorage: {
+      dkst_even_web_gateway_settings_v1: JSON.stringify({
+        serverUrl: 'http://gateway.local:4174',
+        apiToken: '',
+        language: 'ko',
+        visibleLines: 4,
+        scrollUnit: 'page',
+        tapAction: 'autoScroll',
+        autoScrollSeconds: 4,
+        showImages: false,
+        imageMode: 'off',
+        imageScale: 100,
+        headerBrightness: 4,
+        titleBrightness: 4,
+        bodyBrightness: 4,
+        imageBrightness: 4,
+      }),
+    },
+  });
+
+  await page.goto('/');
+  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'sites');
+  await page.locator('.hud-list-item').first().click();
+  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'articles');
+  await page.locator('.hud-list-item').first().click();
+  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'reader');
+
+  // Verify rebuildPageContainer payload sent to host contains menuObject with AI item
+  const menuItems = await page.evaluate(() => {
+    const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { menuObject?: { menuItems?: Array<{ itemID: number; itemName: string }> } } }> }).nativeCalls;
+    const rebuilds = calls.filter((c) => c.method === 'rebuildPageContainer' && c.data?.menuObject?.menuItems?.length);
+    return rebuilds.length ? rebuilds[rebuilds.length - 1].data!.menuObject!.menuItems : [];
+  });
+  expect(menuItems).toEqual([{ itemID: 1, itemName: 'AI' }]);
+
+  // Simulate glasses Menu item click -> opens ai_menu
+  await emitEvenEvent(page, 'menuItemClickEvent', { itemID: 1 });
+  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'ai_menu');
+  await expect(page.locator('.hud-list-item').first()).toContainText('한국어로 번역');
+
+  // Select translate -> renders AI result in reader
+  await page.locator('.hud-list-item').first().click();
+  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'reader');
+  await expect(page.locator('.hud-reader-body')).toContainText('AI 번역 결과 본문입니다.');
 });
