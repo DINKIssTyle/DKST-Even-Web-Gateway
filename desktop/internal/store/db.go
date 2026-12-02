@@ -471,6 +471,34 @@ func (s *Store) UpdateArticleContent(id int64, contentText string, imageURL stri
 	return err
 }
 
+// IsRepeatedSiteImage returns true if the same image URL appears on 3 or more articles
+// within the same site (strongly indicating a shared site-wide logo/default og:image).
+func (s *Store) IsRepeatedSiteImage(siteID int64, imageURL string) bool {
+	imageURL = strings.TrimSpace(imageURL)
+	if imageURL == "" {
+		return false
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM articles WHERE site_id = ? AND image_url = ?`, siteID, imageURL).Scan(&count); err != nil {
+		return false
+	}
+	return count >= 3
+}
+
+// ClearRepeatedSiteImages clears image_url for any URL shared by 3 or more articles in a site.
+func (s *Store) ClearRepeatedSiteImages(siteID int64) error {
+	_, err := s.db.Exec(`
+		UPDATE articles
+		SET image_url = ''
+		WHERE site_id = ? AND image_url != '' AND image_url IN (
+			SELECT image_url FROM articles
+			WHERE site_id = ? AND image_url != ''
+			GROUP BY image_url
+			HAVING COUNT(*) >= 3
+		)`, siteID, siteID)
+	return err
+}
+
 func (s *Store) MarkArticleRead(id int64, read bool) error {
 	v := 0
 	if read {

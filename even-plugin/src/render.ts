@@ -5,7 +5,7 @@ import { NATIVE_LINE_HEIGHT, TEXT_WIDTH } from './display-lines.ts';
 export const VIEW_WIDTH = TEXT_WIDTH;
 export const VIEW_HEIGHT = 288;
 export const TITLE_HEIGHT = NATIVE_LINE_HEIGHT + 4;
-export const TITLE_MAX_WIDTH = VIEW_WIDTH - 32;
+export const TITLE_MAX_WIDTH = VIEW_WIDTH - 52;
 export const BODY_Y = HEADER_HEIGHT + TITLE_HEIGHT + 4;
 export const MAX_BODY_LINES = Math.floor((VIEW_HEIGHT - BODY_Y) / NATIVE_LINE_HEIGHT);
 
@@ -17,6 +17,19 @@ export function photoGeometry(visibleLines: number, scale: ImageScale) {
   return {
     x: VIEW_WIDTH - width,
     y: Math.min(maxY, preferredY),
+    width,
+    height,
+  };
+}
+
+/** Centered large photo geometry for cover-only first page (SDK max 288x144). */
+export function coverPhotoGeometry(scale: ImageScale) {
+  const width = Math.round((288 * scale) / 100);
+  const height = Math.round((144 * scale) / 100);
+  const availHeight = VIEW_HEIGHT - BODY_Y;
+  return {
+    x: Math.floor((VIEW_WIDTH - width) / 2),
+    y: BODY_Y + Math.floor((availHeight - height) / 2),
     width,
     height,
   };

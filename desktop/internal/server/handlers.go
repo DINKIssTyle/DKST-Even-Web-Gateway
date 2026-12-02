@@ -200,9 +200,13 @@ func (s *GatewayServer) handleImageProxy(w http.ResponseWriter, r *http.Request)
 		}
 		return
 	}
-	w.Header().Set("Content-Type", res.ContentType)
+	maxW, _ := strconv.Atoi(r.URL.Query().Get("w"))
+	maxH, _ := strconv.Atoi(r.URL.Query().Get("h"))
+	body, contentType := scraper.DownscaleImage(res.Body, res.ContentType, maxW, maxH)
+
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(res.Body)
+	_, _ = w.Write(body)
 }

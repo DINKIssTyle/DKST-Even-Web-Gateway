@@ -3,6 +3,7 @@ import { clampBrightness, clampImageScale, type Brightness, type ImageScale } fr
 export type Language = 'ko' | 'en' | 'ja' | 'zh';
 export type ScrollUnit = 'page' | 'line';
 export type TapAction = 'autoScroll' | 'nextPage';
+export type ImageDisplayMode = 'cover' | 'firstPage' | 'always' | 'off';
 
 export interface Settings {
   serverUrl: string;
@@ -12,6 +13,7 @@ export interface Settings {
   scrollUnit: ScrollUnit;
   tapAction: TapAction;
   autoScrollSeconds: number;
+  imageMode: ImageDisplayMode;
   showImages: boolean;
   imageScale: ImageScale;
   headerBrightness: Brightness;
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollUnit: 'page',
   tapAction: 'autoScroll',
   autoScrollSeconds: 4,
+  imageMode: 'cover',
   showImages: true,
   imageScale: 100,
   headerBrightness: 4,
@@ -43,11 +46,20 @@ export function normalizeServerUrl(raw: string): string {
   return trimmed;
 }
 
+function normalizeImageMode(raw: Partial<Settings>): ImageDisplayMode {
+  if (raw.imageMode === 'cover' || raw.imageMode === 'firstPage' || raw.imageMode === 'always' || raw.imageMode === 'off') {
+    return raw.imageMode;
+  }
+  if (raw.showImages === false) return 'off';
+  return DEFAULT_SETTINGS.imageMode;
+}
+
 export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Settings {
   const s = raw ?? {};
   const lang: Language = s.language === 'en' || s.language === 'ja' || s.language === 'zh' ? s.language : 'ko';
   const visibleLines = Math.max(1, Math.min(8, Math.round(Number(s.visibleLines ?? DEFAULT_SETTINGS.visibleLines)) || 8));
   const autoScrollSeconds = Math.max(1, Math.min(15, Math.round(Number(s.autoScrollSeconds ?? DEFAULT_SETTINGS.autoScrollSeconds)) || 4));
+  const imageMode = normalizeImageMode(s);
   return {
     serverUrl: typeof s.serverUrl === 'string' ? normalizeServerUrl(s.serverUrl) : DEFAULT_SETTINGS.serverUrl,
     apiToken: typeof s.apiToken === 'string' ? s.apiToken.trim() : '',
@@ -56,7 +68,8 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     scrollUnit: s.scrollUnit === 'line' ? 'line' : 'page',
     tapAction: s.tapAction === 'nextPage' ? 'nextPage' : 'autoScroll',
     autoScrollSeconds,
-    showImages: s.showImages !== false,
+    imageMode,
+    showImages: imageMode !== 'off',
     imageScale: clampImageScale(s.imageScale, 100),
     headerBrightness: clampBrightness(s.headerBrightness, 4),
     titleBrightness: clampBrightness(s.titleBrightness, 4),

@@ -324,7 +324,7 @@ test('3-level navigation, manual scroll, auto-scroll toggle, omitted enum 0 clic
     .toBeGreaterThan(rebuildsBeforeEnter);
 
   // Turning showImages OFF removes image container cleanly
-  await page.locator('#sel-show-img').selectOption('0');
+  await page.locator('#sel-show-img').selectOption('off');
   await expect
     .poll(() =>
       page.evaluate(() => {

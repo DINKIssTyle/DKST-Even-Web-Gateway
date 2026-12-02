@@ -118,14 +118,58 @@ func TestInvalidCSSSelectorsReturnErrorsWithoutPanic(t *testing.T) {
 }
 
 func TestExtractArticleContent(t *testing.T) {
-	html := `<html><head><title>Sample Page</title><meta property="og:image" content="/cover.jpg"></head>
-	<body><header>Menu</header><div class="article-body"><p>Hello Even Realities glasses reader.</p><p>Second paragraph of Korean 한글 본문 테스트.</p></div></body></html>`
+	html := `<html><head><title>Sample Page</title><meta property="og:image" content="/site-logo.jpg"></head>
+	<body><header>Menu</header><div class="article-body"><p>Hello Even Realities glasses reader.</p><p>Second paragraph of Korean 한글 본문 테스트.</p><img src="/cover.jpg"/></div></body></html>`
 	extracted, err := ExtractArticleContent("https://example.com/p/1", []byte(html), ".article-body")
 	if err != nil {
 		t.Fatalf("extract content failed: %v", err)
 	}
 	if !strings.Contains(extracted.Text, "한글 본문 테스트") || extracted.ImageURL != "https://example.com/cover.jpg" {
 		t.Fatalf("unexpected extracted content: %+v", extracted)
+	}
+}
+
+func TestExtractArticleContentMultipleSelectors(t *testing.T) {
+	html := `<html><head><title>Post with Comments</title></head><body>
+		<article class="post-body"><p>본문 내용입니다.</p><img src="/img/post.png"/></article>
+		<section class="comments">
+			<div class="comment-item"><p>첫 번째 댓글입니다.</p></div>
+			<div class="comment-item"><p>두 번째 댓글입니다.</p></div>
+		</section>
+	</body></html>`
+	extracted, err := ExtractArticleContent("https://example.com/free/1", []byte(html), "article.post-body, .comment-item")
+	if err != nil {
+		t.Fatalf("multi selector extract failed: %v", err)
+	}
+	for _, want := range []string{"본문 내용입니다.", "첫 번째 댓글입니다.", "두 번째 댓글입니다."} {
+		if !strings.Contains(extracted.Text, want) {
+			t.Fatalf("expected %q in combined text, got %q", want, extracted.Text)
+		}
+	}
+	if extracted.ImageURL != "https://example.com/img/post.png" {
+		t.Fatalf("expected post image, got %q", extracted.ImageURL)
+	}
+}
+
+func TestExtractArticleContentPrefersBodyImageOverOGLogo(t *testing.T) {
+	html := `<html><head>
+		<title>Community Post</title>
+		<meta property="og:image" content="https://example.com/static/site-logo.png">
+	</head><body>
+		<article>
+			<h1>Community Post Title</h1>
+			<img class="avatar" src="/avatars/user1.png" width="32" height="32"/>
+			<p>This is a detailed community post with enough text for readability extraction to treat it as the main article body cleanly.</p>
+			<p>Here is another paragraph explaining the photo attached below in the post body.</p>
+			<img data-src="/uploads/real-photo.jpg" alt="photo"/>
+		</article>
+	</body></html>`
+	extracted, err := ExtractArticleContent("https://example.com/free/7843169", []byte(html), "")
+	if err != nil {
+		t.Fatalf("extract failed: %v", err)
+	}
+	if extracted.ImageURL != "https://example.com/uploads/real-photo.jpg" {
+		t.Fatalf("expected body image over og:image logo and avatar, got %q", extracted.ImageURL)
 	}
 }
 

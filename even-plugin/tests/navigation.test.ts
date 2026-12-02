@@ -120,3 +120,38 @@ test('help menu entry appears at bottom of sites list and double-tap returns to 
   assert.equal(nav.screen, 'sites');
   assert.equal(nav.helpMode, false);
 });
+
+test('cover page mode shows cover as page 1, transitions to body on scroll down, and returns on scroll up', () => {
+  const nav = new NavigationState();
+  nav.openArticle(
+    {
+      id: 20,
+      siteId: 1,
+      title: 'Photo Article',
+      url: 'https://example.com/20',
+      author: '',
+      publishedAt: '',
+      summary: '',
+      contentText: 'Paragraph text for glasses reader. '.repeat(25),
+      imageUrl: 'https://example.com/photo.jpg',
+      isRead: false,
+    },
+    true,
+  );
+  assert.equal(nav.showingCover, true);
+  assert.ok(nav.readerProgress(8, true).startsWith('1/'));
+
+  // Scroll down from cover -> page 2 (body start)
+  assert.equal(nav.scrollReader(1, 8, 'page', true), true);
+  assert.equal(nav.showingCover, false);
+  assert.equal(nav.lineOffset, 0);
+  assert.ok(nav.readerProgress(8, true).startsWith('2/'));
+
+  // Scroll up at body start -> back to cover
+  assert.equal(nav.scrollReader(-1, 8, 'page', true), true);
+  assert.equal(nav.showingCover, true);
+  assert.ok(nav.readerProgress(8, true).startsWith('1/'));
+
+  // Scroll up from cover -> returns false (caller navigates to previous article)
+  assert.equal(nav.scrollReader(-1, 8, 'page', true), false);
+});

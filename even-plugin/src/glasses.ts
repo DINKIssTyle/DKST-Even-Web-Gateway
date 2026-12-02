@@ -16,7 +16,7 @@ import { brightnessToRatio, type Brightness, type ImageScale } from './appearanc
 import { NATIVE_LINE_HEIGHT, truncateListItem, truncateToWidth } from './display-lines.ts';
 import { buildHeaderLayout, HEADER_HEIGHT } from './hud-status.ts';
 import { nativeTimers } from './native-timers.ts';
-import { BODY_Y, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
+import { BODY_Y, coverPhotoGeometry, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
 import type { ScreenMode } from './navigation.ts';
 
 export interface GlassesFrame {
@@ -32,6 +32,7 @@ export interface GlassesFrame {
   title?: string;
   body?: string;
   visibleLines: number;
+  coverOnly?: boolean;
   showImages: boolean;
   imageScale: ImageScale;
   photo: number[];
@@ -325,7 +326,7 @@ export class GlassesDisplay {
 
   private signatureOf(frame: GlassesFrame): string {
     if (frame.mode === 'reader') {
-      return `reader:${frame.visibleLines}:${frame.showImages}:${frame.imageScale}`;
+      return `reader:${frame.coverOnly ? 'cover' : frame.visibleLines}:${frame.showImages}:${frame.imageScale}`;
     }
     return `list:${frame.mode}:${frame.listKey ?? ''}`;
   }
@@ -393,57 +394,59 @@ export class GlassesDisplay {
     }
 
     // Reader mode
-    const photo = photoGeometry(frame.visibleLines, frame.imageScale);
+    const coverMode = Boolean(frame.coverOnly && frame.showImages);
+    const photo = coverMode ? coverPhotoGeometry(frame.imageScale) : photoGeometry(frame.visibleLines, frame.imageScale);
     const title = truncateToWidth(frame.title || 'DKST Even Web Gateway', TITLE_MAX_WIDTH);
-    // Match DINKIssTyle even-realities plugin: Gray4 (4..15) border on title + body boxes.
+    // Match DINKIssTyle even-realities plugin: Gray4 (4..15) border on title box.
     const borderColor = Math.max(4, Math.round(15 * brightnessToRatio(frame.titleBrightness)));
-    return {
-      containerTotalNum: frame.showImages ? 5 : 4,
-      textObject: [
-        new TextContainerProperty({
-          containerID: 10,
-          containerName: 'gw-head-left',
-          xPosition: header.left.x,
-          yPosition: 0,
-          width: header.left.width,
-          height: HEADER_HEIGHT,
-          paddingLength: 0,
-          borderWidth: 0,
-          content: header.left.content,
-          textColor: frame.headerBrightness,
-          isEventCapture: 0,
-          zOrderIndex: 4,
-        }).toJson(),
-        new TextContainerProperty({
-          containerID: 11,
-          containerName: 'gw-head-right',
-          xPosition: header.right.x,
-          yPosition: 0,
-          width: header.right.width,
-          height: HEADER_HEIGHT,
-          paddingLength: 0,
-          borderWidth: 0,
-          content: header.right.content,
-          textColor: frame.headerBrightness,
-          isEventCapture: 0,
-          zOrderIndex: 5,
-        }).toJson(),
-        new TextContainerProperty({
-          containerID: 1,
-          containerName: 'gw-title',
-          xPosition: 0,
-          yPosition: HEADER_HEIGHT,
-          width: VIEW_WIDTH,
-          height: TITLE_HEIGHT,
-          paddingLength: 2,
-          borderWidth: 1,
-          borderColor,
-          borderRadius: 4,
-          content: title || ' ',
-          textColor: frame.titleBrightness,
-          isEventCapture: 1,
-          zOrderIndex: 1,
-        }).toJson(),
+    const textObjects = [
+      new TextContainerProperty({
+        containerID: 10,
+        containerName: 'gw-head-left',
+        xPosition: header.left.x,
+        yPosition: 0,
+        width: header.left.width,
+        height: HEADER_HEIGHT,
+        paddingLength: 0,
+        borderWidth: 0,
+        content: header.left.content,
+        textColor: frame.headerBrightness,
+        isEventCapture: 0,
+        zOrderIndex: 4,
+      }).toJson(),
+      new TextContainerProperty({
+        containerID: 11,
+        containerName: 'gw-head-right',
+        xPosition: header.right.x,
+        yPosition: 0,
+        width: header.right.width,
+        height: HEADER_HEIGHT,
+        paddingLength: 0,
+        borderWidth: 0,
+        content: header.right.content,
+        textColor: frame.headerBrightness,
+        isEventCapture: 0,
+        zOrderIndex: 5,
+      }).toJson(),
+      new TextContainerProperty({
+        containerID: 1,
+        containerName: 'gw-title',
+        xPosition: 0,
+        yPosition: HEADER_HEIGHT,
+        width: VIEW_WIDTH,
+        height: TITLE_HEIGHT,
+        paddingLength: 2,
+        borderWidth: 1,
+        borderColor,
+        borderRadius: 4,
+        content: title || ' ',
+        textColor: frame.titleBrightness,
+        isEventCapture: 1,
+        zOrderIndex: 1,
+      }).toJson(),
+    ];
+    if (!coverMode) {
+      textObjects.push(
         new TextContainerProperty({
           containerID: 2,
           containerName: 'gw-body',
@@ -458,7 +461,11 @@ export class GlassesDisplay {
           isEventCapture: 0,
           zOrderIndex: 2,
         }).toJson(),
-      ],
+      );
+    }
+    return {
+      containerTotalNum: textObjects.length + (frame.showImages ? 1 : 0),
+      textObject: textObjects,
       imageObject: frame.showImages
         ? [
             {
@@ -556,15 +563,17 @@ export class GlassesDisplay {
     }
 
     if (!this.foreground) return;
-    const body = frame.body || ' ';
-    const nextBodyKey = `${body}:${frame.bodyBrightness}`;
-    if (this.bodyKey !== nextBodyKey) {
-      const ok = await this.upgradeText(bridge, 2, 'gw-body', body, frame.bodyBrightness);
-      if (!ok) {
-        await recoverOrThrow('body');
-        return;
+    if (!frame.coverOnly) {
+      const body = frame.body || ' ';
+      const nextBodyKey = `${body}:${frame.bodyBrightness}`;
+      if (this.bodyKey !== nextBodyKey) {
+        const ok = await this.upgradeText(bridge, 2, 'gw-body', body, frame.bodyBrightness);
+        if (!ok) {
+          await recoverOrThrow('body');
+          return;
+        }
+        this.bodyKey = nextBodyKey;
       }
-      this.bodyKey = nextBodyKey;
     }
 
     if (!frame.showImages) {

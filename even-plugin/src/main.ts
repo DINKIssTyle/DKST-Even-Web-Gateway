@@ -6,8 +6,8 @@ import { t, type I18nKey } from './i18n.ts';
 import { SettingsStore } from './native-settings.ts';
 import { nativeTimers } from './native-timers.ts';
 import { NavigationState, type ListEntry } from './navigation.ts';
-import { blankImageBytes, effectiveVisibleLines, photoGeometry, renderGrayscaleImage } from './render.ts';
-import { DEFAULT_SETTINGS, normalizeServerUrl, sanitizeSettings, type Language, type Settings } from './settings.ts';
+import { blankImageBytes, coverPhotoGeometry, effectiveVisibleLines, photoGeometry, renderGrayscaleImage } from './render.ts';
+import { DEFAULT_SETTINGS, normalizeServerUrl, sanitizeSettings, type ImageDisplayMode, type Language, type Settings } from './settings.ts';
 import { installInteractionGuards } from './ui-interaction.ts';
 
 const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.1';
@@ -24,6 +24,7 @@ let glassesDiag = '';
 let batteryLevel: number | undefined;
 let currentPhotoBytes: number[] = [];
 let currentPhotoBlob: Blob | null = null;
+let currentPhotoPreviewUrl = '';
 let currentPhotoArticleId = '';
 let photoAbortController: AbortController | null = null;
 let photoGeneration = 0;
@@ -94,6 +95,10 @@ function cancelArticlePhoto(clearBlob = false) {
     photoAbortController = null;
   }
   currentPhotoBytes = [];
+  if (currentPhotoPreviewUrl) {
+    URL.revokeObjectURL(currentPhotoPreviewUrl);
+    currentPhotoPreviewUrl = '';
+  }
   if (clearBlob) {
     currentPhotoBlob = null;
     currentPhotoArticleId = '';
@@ -112,12 +117,44 @@ function stopAutoScroll() {
   }
 }
 
+function hasArticlePhoto(): boolean {
+  return !nav.helpMode && Boolean(nav.currentArticle?.imageUrl);
+}
+
+function hasCoverPage(): boolean {
+  return settings.imageMode === 'cover' && hasArticlePhoto();
+}
+
 function readerShowPhoto(): boolean {
-  return settings.showImages && Boolean(nav.currentArticle?.imageUrl);
+  if (!hasArticlePhoto()) return false;
+  if (settings.imageMode === 'off') return false;
+  if (settings.imageMode === 'cover') return nav.showingCover;
+  if (settings.imageMode === 'firstPage') return nav.lineOffset === 0;
+  return true;
 }
 
 function currentVisibleLines(): number {
-  return effectiveVisibleLines(settings.visibleLines, readerShowPhoto(), settings.imageScale);
+  const inlinePhoto =
+    hasArticlePhoto() &&
+    (settings.imageMode === 'always' || (settings.imageMode === 'firstPage' && nav.lineOffset === 0));
+  return effectiveVisibleLines(settings.visibleLines, inlinePhoto, settings.imageScale);
+}
+
+function activePhotoGeometry() {
+  if (settings.imageMode === 'cover') {
+    return coverPhotoGeometry(settings.imageScale);
+  }
+  return photoGeometry(currentVisibleLines(), settings.imageScale);
+}
+
+function setPhotoPreviewBytes(bytes: number[]) {
+  if (currentPhotoPreviewUrl) {
+    URL.revokeObjectURL(currentPhotoPreviewUrl);
+    currentPhotoPreviewUrl = '';
+  }
+  if (bytes.length > 0) {
+    currentPhotoPreviewUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+  }
 }
 
 function startAutoScroll() {
@@ -154,7 +191,7 @@ function handleReaderTap() {
 function handleReaderScroll(delta: -1 | 1, forceForeground = false) {
   if (nav.screen !== 'reader') return;
   if (nav.autoScrolling) stopAutoScroll();
-  if (nav.scrollReader(delta, currentVisibleLines(), settings.scrollUnit)) {
+  if (nav.scrollReader(delta, currentVisibleLines(), settings.scrollUnit, hasCoverPage())) {
     syncGlasses(forceForeground);
     syncStatusAndPreview();
     return;
@@ -387,7 +424,7 @@ async function openArticle(articleId: number, resumeAutoScroll = false, forceFor
   try {
     const detail = await api.getArticle(articleId, signal);
     if (gen !== navGeneration) return;
-    nav.openArticle(detail);
+    nav.openArticle(detail, settings.imageMode === 'cover');
     void api.markRead(articleId).catch(() => {});
     const summary = nav.articles.find((a) => a.id === articleId);
     if (summary) summary.isRead = true;
@@ -421,7 +458,7 @@ async function loadArticlePhoto(articleId: number, imageUrl: string) {
     return;
   }
 
-  const geom = photoGeometry(currentVisibleLines(), settings.imageScale);
+  const geom = activePhotoGeometry();
   if (!imageUrl) {
     currentPhotoBytes = [];
     syncGlasses();
@@ -437,13 +474,17 @@ async function loadArticlePhoto(articleId: number, imageUrl: string) {
     const rendered = await renderGrayscaleImage(blob, geom.width, geom.height, settings.imageBrightness);
     if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
     currentPhotoBytes = rendered;
+    setPhotoPreviewBytes(rendered);
     syncGlasses();
+    syncStatusAndPreview();
   } catch {
     if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
     const blank = await blankImageBytes(geom.width, geom.height);
     if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
     currentPhotoBytes = blank;
+    setPhotoPreviewBytes([]);
     syncGlasses();
+    syncStatusAndPreview();
   } finally {
     if (photoAbortController === controller) {
       photoAbortController = null;
@@ -452,24 +493,33 @@ async function loadArticlePhoto(articleId: number, imageUrl: string) {
 }
 
 async function rerenderCurrentPhoto() {
-  if (!settings.showImages) {
+  if (settings.imageMode === 'off') {
     cancelArticlePhoto(false);
+    nav.showingCover = false;
     syncGlasses();
+    syncStatusAndPreview();
     return;
   }
   if (nav.screen !== 'reader') return;
+  if (settings.imageMode === 'cover' && hasArticlePhoto() && nav.lineOffset === 0) {
+    nav.showingCover = true;
+  } else if (settings.imageMode !== 'cover') {
+    nav.showingCover = false;
+  }
   if (!currentPhotoBlob && nav.currentArticle?.imageUrl) {
     await loadArticlePhoto(nav.currentArticle.id, nav.currentArticle.imageUrl);
     return;
   }
   const gen = ++photoGeneration;
-  const geom = photoGeometry(currentVisibleLines(), settings.imageScale);
+  const geom = activePhotoGeometry();
   const bytes = currentPhotoBlob
     ? await renderGrayscaleImage(currentPhotoBlob, geom.width, geom.height, settings.imageBrightness)
     : await blankImageBytes(geom.width, geom.height);
   if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
   currentPhotoBytes = bytes;
+  setPhotoPreviewBytes(bytes);
   syncGlasses();
+  syncStatusAndPreview();
 }
 
 function buildFrame(): GlassesFrame {
@@ -530,8 +580,9 @@ function buildFrame(): GlassesFrame {
   }
 
   const showPhoto = readerShowPhoto();
+  const coverOnly = settings.imageMode === 'cover' && nav.showingCover && showPhoto;
   const linesCount = currentVisibleLines();
-  const progress = nav.readerProgress(linesCount);
+  const progress = nav.readerProgress(linesCount, hasCoverPage());
   const autoTag = nav.autoScrolling ? ` ${t(lang, 'autoOn')}` : '';
   return {
     mode: 'reader',
@@ -540,8 +591,9 @@ function buildFrame(): GlassesFrame {
     battery,
     articleId: String(nav.currentArticle?.id ?? ''),
     title: nav.currentArticle?.title || '',
-    body: nav.readerBodyText(linesCount),
+    body: coverOnly ? '' : nav.readerBodyText(linesCount),
     visibleLines: linesCount,
+    coverOnly,
     showImages: showPhoto,
     imageScale: settings.imageScale,
     photo: showPhoto ? currentPhotoBytes : [],
@@ -678,8 +730,10 @@ function mountUI() {
           <label class="field">
             <span data-i18n="showImages"></span>
             <select id="sel-show-img">
-              <option value="1">ON</option>
-              <option value="0">OFF</option>
+              <option value="cover" data-i18n="imageModeCover"></option>
+              <option value="firstPage" data-i18n="imageModeFirstPage"></option>
+              <option value="always" data-i18n="imageModeAlways"></option>
+              <option value="off" data-i18n="imageModeOff"></option>
             </select>
           </label>
           <label class="field">
@@ -791,9 +845,13 @@ function mountUI() {
     void persistSettings({ autoScrollSeconds: Number((e.target as HTMLInputElement).value) });
   });
   root.querySelector('#sel-show-img')?.addEventListener('change', (e) => {
-    const showImages = (e.target as HTMLSelectElement).value === '1';
-    if (!showImages) cancelArticlePhoto(false);
-    void persistSettings({ showImages }).then(() => rerenderCurrentPhoto());
+    const imageMode = (e.target as HTMLSelectElement).value as ImageDisplayMode;
+    const showImages = imageMode !== 'off';
+    if (!showImages) {
+      cancelArticlePhoto(false);
+      nav.showingCover = false;
+    }
+    void persistSettings({ imageMode, showImages }).then(() => rerenderCurrentPhoto());
   });
   root.querySelector('#sel-img-scale')?.addEventListener('change', (e) => {
     const imageScale = Number((e.target as HTMLSelectElement).value) as ImageScale;
@@ -856,7 +914,7 @@ function syncSettingsControls() {
   setVal('sel-scroll-unit', settings.scrollUnit);
   setVal('sel-tap-action', settings.tapAction);
   setVal('inp-auto-sec', String(settings.autoScrollSeconds));
-  setVal('sel-show-img', settings.showImages ? '1' : '0');
+  setVal('sel-show-img', settings.imageMode);
   setVal('sel-img-scale', String(settings.imageScale));
   setVal('sel-b-head', String(settings.headerBrightness));
   setVal('sel-b-title', String(settings.titleBrightness));
@@ -906,7 +964,9 @@ function syncStatusAndPreview() {
 
   const hudMarkup =
     frame.mode === 'reader'
-      ? `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div><div class="hud-reader-body">${escapeHtml(frame.body || '')}</div>`
+      ? frame.coverOnly
+        ? `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div><div class="hud-reader-cover">${currentPhotoPreviewUrl ? `<img src="${currentPhotoPreviewUrl}" alt="cover" />` : '<span>[IMAGE]</span>'}</div>`
+        : `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div><div class="hud-reader-body">${escapeHtml(frame.body || '')}</div>`
       : `<div class="hud-list">${(frame.listItems || [])
           .map((item, idx) => `<button class="hud-list-item" data-hud-idx="${idx}">${escapeHtml(item)}</button>`)
           .join('')}</div>`;

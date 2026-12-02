@@ -290,6 +290,7 @@ func (s *Service) refreshSiteOnce(ctx context.Context, siteID int64) (store.Site
 		return site, err
 	}
 	_ = s.store.UpdateSiteFetchStatus(siteID, now, "")
+	_ = s.store.ClearRepeatedSiteImages(siteID)
 	updated, err := s.store.GetSite(siteID)
 	if err == nil && updated.RenderMode != store.RenderModeBrowser {
 		go s.prefetchTopArticles(siteID, 5)
@@ -399,6 +400,9 @@ func (s *Service) EnsureArticleContent(ctx context.Context, articleID int64) (st
 		return store.Article{}, err
 	}
 	if strings.TrimSpace(article.ContentText) != "" || strings.TrimSpace(article.URL) == "" {
+		if article.ImageURL != "" && (isLikelySiteLogoURL(article.ImageURL) || s.store.IsRepeatedSiteImage(article.SiteID, article.ImageURL)) {
+			article.ImageURL = ""
+		}
 		return article, nil
 	}
 
@@ -466,9 +470,15 @@ func (s *Service) fetchAndCacheArticleContent(ctx context.Context, article store
 		return article, fmt.Errorf("failed to extract article body")
 	}
 	article.ContentText = extracted.Text
-	if article.ImageURL == "" && extracted.ImageURL != "" {
+	if extracted.ImageURL != "" && !isLikelySiteLogoURL(extracted.ImageURL) {
 		article.ImageURL = extracted.ImageURL
+	} else if article.ImageURL != "" && isLikelySiteLogoURL(article.ImageURL) {
+		article.ImageURL = ""
 	}
 	_ = s.store.UpdateArticleContent(article.ID, article.ContentText, article.ImageURL)
+	if article.ImageURL != "" && s.store.IsRepeatedSiteImage(article.SiteID, article.ImageURL) {
+		_ = s.store.ClearRepeatedSiteImages(article.SiteID)
+		article.ImageURL = ""
+	}
 	return article, nil
 }

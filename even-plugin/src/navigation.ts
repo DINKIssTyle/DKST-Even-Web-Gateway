@@ -35,6 +35,7 @@ export class NavigationState {
   articleOffset = 0;
   currentArticle?: GatewayArticleDetail;
   helpMode = false;
+  showingCover = false;
   bodyLines: string[] = [];
   lineOffset = 0;
   autoScrolling = false;
@@ -57,9 +58,10 @@ export class NavigationState {
     this.screen = 'articles';
   }
 
-  openArticle(article: GatewayArticleDetail) {
+  openArticle(article: GatewayArticleDetail, startWithCover = false) {
     this.helpMode = false;
     this.currentArticle = article;
+    this.showingCover = startWithCover && Boolean(article.imageUrl);
     const body = article.contentText?.trim() || article.summary?.trim() || article.title;
     const prefix = article.publishedAt ? `${article.publishedAt} | ` : '';
     this.bodyLines = wrapLines(`${prefix}${body}`);
@@ -71,6 +73,7 @@ export class NavigationState {
 
   openHelp(title: string, body: string) {
     this.helpMode = true;
+    this.showingCover = false;
     this.currentArticle = {
       id: -1,
       siteId: -1,
@@ -129,8 +132,20 @@ export class NavigationState {
     }
   }
 
-  scrollReader(delta: number, visibleLines: number, stepMode: 'page' | 'line'): boolean {
+  scrollReader(delta: number, visibleLines: number, stepMode: 'page' | 'line', hasCoverPage = false): boolean {
     if (this.screen !== 'reader') return false;
+    if (this.showingCover) {
+      if (delta > 0) {
+        this.showingCover = false;
+        this.lineOffset = 0;
+        return true;
+      }
+      return false;
+    }
+    if (delta < 0 && this.lineOffset === 0 && hasCoverPage) {
+      this.showingCover = true;
+      return true;
+    }
     const step = stepMode === 'page' ? Math.max(1, visibleLines) : 1;
     const maxStart = Math.max(0, this.bodyLines.length - visibleLines);
     const next = Math.max(0, Math.min(maxStart, this.lineOffset + delta * step));
@@ -141,6 +156,11 @@ export class NavigationState {
 
   advanceAutoScroll(visibleLines: number): boolean {
     if (this.screen !== 'reader' || !this.autoScrolling) return false;
+    if (this.showingCover) {
+      this.showingCover = false;
+      this.lineOffset = 0;
+      return true;
+    }
     const maxStart = Math.max(0, this.bodyLines.length - visibleLines);
     if (this.lineOffset < maxStart) {
       this.lineOffset += 1;
@@ -155,10 +175,16 @@ export class NavigationState {
     return visibleText(this.bodyLines, this.lineOffset, visibleLines);
   }
 
-  readerProgress(visibleLines: number): string {
-    const totalPages = Math.max(1, Math.ceil(this.bodyLines.length / Math.max(1, visibleLines)));
-    const currentPage = Math.min(totalPages, Math.floor(this.lineOffset / Math.max(1, visibleLines)) + 1);
-    return `${currentPage}/${totalPages}`;
+  readerProgress(visibleLines: number, hasCoverPage = false): string {
+    const textPages = Math.max(1, Math.ceil(this.bodyLines.length / Math.max(1, visibleLines)));
+    if (hasCoverPage) {
+      const total = textPages + 1;
+      if (this.showingCover) return `1/${total}`;
+      const currentTextPage = Math.min(textPages, Math.floor(this.lineOffset / Math.max(1, visibleLines)) + 1);
+      return `${currentTextPage + 1}/${total}`;
+    }
+    const currentPage = Math.min(textPages, Math.floor(this.lineOffset / Math.max(1, visibleLines)) + 1);
+    return `${currentPage}/${textPages}`;
   }
 
   adjacentArticle(delta: -1 | 1): GatewayArticleSummary | undefined {

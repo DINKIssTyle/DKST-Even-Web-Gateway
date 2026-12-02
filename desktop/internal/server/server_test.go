@@ -317,11 +317,11 @@ func TestEndToEndGatewayFlow(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 from image proxy, got %d", resp.StatusCode)
 	}
-	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/png") {
-		t.Fatalf("expected image/png content-type, got %q", resp.Header.Get("Content-Type"))
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/jpeg") {
+		t.Fatalf("expected downscaled image/jpeg content-type, got %q", resp.Header.Get("Content-Type"))
 	}
-	if !bytes.Equal(gotImg.Bytes(), pngBytes) {
-		t.Fatalf("proxied PNG bytes mismatch: got %d bytes, want %d", gotImg.Len(), len(pngBytes))
+	if gotImg.Len() == 0 {
+		t.Fatalf("expected non-empty downscaled image bytes")
 	}
 
 	// 7. SSRF protection: disable AllowPrivateNetwork and verify loopback image proxy is blocked with 403

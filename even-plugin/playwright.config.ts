@@ -13,7 +13,7 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: 'npm run dev -- --port 5179 --strictPort',
+    command: 'npm run dev -- --port 5179 --strictPort --bypass-lock',
     url: 'http://127.0.0.1:5179',
     reuseExistingServer: !process.env.CI,
   },

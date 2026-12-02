@@ -229,7 +229,7 @@ func extractImgAttr(s *goquery.Selection, baseURL string) string {
 	if s == nil || s.Length() == 0 {
 		return ""
 	}
-	for _, attr := range []string{"src", "data-src", "data-original", "data-lazy-src"} {
+	for _, attr := range []string{"src", "data-src", "data-original", "data-lazy-src", "data-url"} {
 		cand := strings.TrimSpace(s.AttrOr(attr, ""))
 		if cand == "" || strings.HasPrefix(strings.ToLower(cand), "data:") {
 			continue
@@ -238,7 +238,95 @@ func extractImgAttr(s *goquery.Selection, baseURL string) string {
 			return resolved
 		}
 	}
+	// Support srcset / data-srcset (pick first candidate URL)
+	for _, attr := range []string{"srcset", "data-srcset"} {
+		raw := strings.TrimSpace(s.AttrOr(attr, ""))
+		if raw == "" {
+			continue
+		}
+		firstEntry := strings.TrimSpace(strings.Split(raw, ",")[0])
+		fields := strings.Fields(firstEntry)
+		if len(fields) > 0 && !strings.HasPrefix(strings.ToLower(fields[0]), "data:") {
+			if resolved := resolveURL(baseURL, fields[0]); resolved != "" {
+				return resolved
+			}
+		}
+	}
 	return ""
+}
+
+func isLikelyNonContentImage(s *goquery.Selection, resolvedURL string) bool {
+	// Skip explicitly tiny icons/trackers (width or height < 48px)
+	for _, dimAttr := range []string{"width", "height"} {
+		if raw := strings.TrimSpace(s.AttrOr(dimAttr, "")); raw != "" {
+			raw = strings.TrimSuffix(strings.ToLower(raw), "px")
+			var n int
+			for _, ch := range raw {
+				if ch >= '0' && ch <= '9' {
+					n = n*10 + int(ch-'0')
+				} else {
+					n = 0
+					break
+				}
+			}
+			if n > 0 && n < 48 {
+				return true
+			}
+		}
+	}
+	lowerURL := strings.ToLower(resolvedURL)
+	lowerClass := strings.ToLower(s.AttrOr("class", "") + " " + s.AttrOr("alt", ""))
+	for _, kw := range []string{"avatar", "profile", "emoticon", "emoji", "favicon", "badge", "spinner", "loading", "spacer", "pixel", "/icon", "logo"} {
+		if strings.Contains(lowerURL, kw) || strings.Contains(lowerClass, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLikelySiteLogoURL detects site-wide default OpenGraph/logo images that shouldn't be treated as article photos.
+func isLikelySiteLogoURL(rawURL string) bool {
+	lower := strings.ToLower(strings.TrimSpace(rawURL))
+	if lower == "" {
+		return true
+	}
+	for _, kw := range []string{
+		"logo", "favicon", "og-image", "og_image", "ogimage", "default-og", "default_og",
+		"site-image", "site_image", "brand", "symbol", "apple-touch-icon", "share-image", "share_image",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractFirstContentImage extracts the first substantive <img> inside an article body HTML fragment,
+// ignoring og:image metadata and skipping tiny avatars/icons/emoticons when possible.
+func extractFirstContentImage(baseURL string, htmlBytes []byte) string {
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(htmlBytes))
+	if err != nil {
+		return ""
+	}
+	var primary, fallback string
+	doc.Find("img").EachWithBreak(func(_ int, s *goquery.Selection) bool {
+		resolved := extractImgAttr(s, baseURL)
+		if resolved == "" {
+			return true
+		}
+		if fallback == "" {
+			fallback = resolved
+		}
+		if !isLikelyNonContentImage(s, resolved) {
+			primary = resolved
+			return false
+		}
+		return true
+	})
+	if primary != "" {
+		return primary
+	}
+	return fallback
 }
 
 func extractFirstImage(baseURL string, htmlBytes []byte) string {
@@ -256,13 +344,5 @@ func extractFirstImage(baseURL string, htmlBytes []byte) string {
 			return resolved
 		}
 	}
-	var src string
-	doc.Find("img").EachWithBreak(func(_ int, s *goquery.Selection) bool {
-		if resolved := extractImgAttr(s, baseURL); resolved != "" {
-			src = resolved
-			return false
-		}
-		return true
-	})
-	return src
+	return extractFirstContentImage(baseURL, htmlBytes)
 }
