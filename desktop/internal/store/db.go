@@ -1,0 +1,520 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+type Store struct {
+	db *sql.DB
+}
+
+func Open(dbPath string) (*Store, error) {
+	if dbPath != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+			return nil, fmt.Errorf("create db dir: %w", err)
+		}
+	}
+	dsn := dbPath
+	if dbPath != ":memory:" {
+		dsn = dbPath + "?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	if dbPath == ":memory:" {
+		db.SetMaxOpenConns(1)
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	schema := `
+CREATE TABLE IF NOT EXISTS sites (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	url TEXT NOT NULL,
+	kind TEXT NOT NULL DEFAULT 'auto',
+	render_mode TEXT NOT NULL DEFAULT 'static',
+	list_selector TEXT NOT NULL DEFAULT '',
+	title_selector TEXT NOT NULL DEFAULT '',
+	content_selector TEXT NOT NULL DEFAULT '',
+	refresh_interval_min INTEGER NOT NULL DEFAULT 15,
+	max_articles INTEGER NOT NULL DEFAULT 30,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	last_fetched_at TEXT NOT NULL DEFAULT '',
+	last_error TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS articles (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+	external_key TEXT NOT NULL,
+	title TEXT NOT NULL,
+	url TEXT NOT NULL,
+	author TEXT NOT NULL DEFAULT '',
+	published_at TEXT NOT NULL DEFAULT '',
+	summary TEXT NOT NULL DEFAULT '',
+	content_text TEXT NOT NULL DEFAULT '',
+	image_url TEXT NOT NULL DEFAULT '',
+	is_read INTEGER NOT NULL DEFAULT 0,
+	fetched_at TEXT NOT NULL,
+	UNIQUE(site_id, external_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_articles_site_id ON articles(site_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS config (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`
+	_, err := s.db.Exec(schema)
+	return err
+}
+
+func nowISO() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+func normalizeSite(site *Site) {
+	site.Name = strings.TrimSpace(site.Name)
+	site.URL = strings.TrimSpace(site.URL)
+	switch site.Kind {
+	case SiteKindAuto, SiteKindRSS, SiteKindHTMLList, SiteKindSinglePage:
+	default:
+		site.Kind = SiteKindAuto
+	}
+	switch site.RenderMode {
+	case RenderModeStatic, RenderModeBrowser:
+	default:
+		site.RenderMode = RenderModeStatic
+	}
+	if site.RefreshIntervalMin <= 0 {
+		site.RefreshIntervalMin = 15
+	}
+	if site.RefreshIntervalMin > 1440 {
+		site.RefreshIntervalMin = 1440
+	}
+	if site.MaxArticles <= 0 {
+		site.MaxArticles = 30
+	}
+	if site.MaxArticles > 100 {
+		site.MaxArticles = 100
+	}
+	site.ListSelector = strings.TrimSpace(site.ListSelector)
+	site.TitleSelector = strings.TrimSpace(site.TitleSelector)
+	site.ContentSelector = strings.TrimSpace(site.ContentSelector)
+}
+
+func validateSiteURL(raw string) error {
+	if raw == "" {
+		return errors.New("site url is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errors.New("site url must be a valid http:// or https:// URL")
+	}
+	return nil
+}
+
+func (s *Store) CreateSite(site Site) (Site, error) {
+	normalizeSite(&site)
+	if site.Name == "" {
+		return Site{}, errors.New("site name is required")
+	}
+	if err := validateSiteURL(site.URL); err != nil {
+		return Site{}, err
+	}
+	now := nowISO()
+	if site.SortOrder <= 0 {
+		var maxOrder sql.NullInt64
+		_ = s.db.QueryRow(`SELECT MAX(sort_order) FROM sites`).Scan(&maxOrder)
+		if maxOrder.Valid {
+			site.SortOrder = int(maxOrder.Int64) + 1
+		} else {
+			site.SortOrder = 1
+		}
+	}
+	enabled := 0
+	if site.Enabled {
+		enabled = 1
+	}
+	res, err := s.db.Exec(`
+		INSERT INTO sites (name, url, kind, render_mode, list_selector, title_selector, content_selector, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
+		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
+		site.ListSelector, site.TitleSelector, site.ContentSelector,
+		site.RefreshIntervalMin, site.MaxArticles, enabled, site.SortOrder, now, now,
+	)
+	if err != nil {
+		return Site{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Site{}, err
+	}
+	return s.GetSite(id)
+}
+
+func (s *Store) UpdateSite(site Site) (Site, error) {
+	normalizeSite(&site)
+	if site.ID <= 0 {
+		return Site{}, errors.New("invalid site id")
+	}
+	if site.Name == "" {
+		return Site{}, errors.New("site name is required")
+	}
+	if err := validateSiteURL(site.URL); err != nil {
+		return Site{}, err
+	}
+	enabled := 0
+	if site.Enabled {
+		enabled = 1
+	}
+	_, err := s.db.Exec(`
+		UPDATE sites
+		SET name=?, url=?, kind=?, render_mode=?, list_selector=?, title_selector=?, content_selector=?,
+		    refresh_interval_min=?, max_articles=?, enabled=?,
+		    sort_order = CASE WHEN ? > 0 THEN ? ELSE sort_order END,
+		    updated_at=?
+		WHERE id=?`,
+		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
+		site.ListSelector, site.TitleSelector, site.ContentSelector,
+		site.RefreshIntervalMin, site.MaxArticles, enabled,
+		site.SortOrder, site.SortOrder, nowISO(), site.ID,
+	)
+	if err != nil {
+		return Site{}, err
+	}
+	return s.GetSite(site.ID)
+}
+
+func (s *Store) MoveSite(id int64, direction string) ([]Site, error) {
+	dir := strings.ToLower(strings.TrimSpace(direction))
+	if dir != "up" && dir != "down" {
+		return nil, fmt.Errorf("invalid move direction %q (must be up or down)", direction)
+	}
+	sites, err := s.ListSites(false)
+	if err != nil {
+		return nil, err
+	}
+	idx := -1
+	for i, site := range sites {
+		if site.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, sql.ErrNoRows
+	}
+	swapIdx := idx
+	if dir == "up" && idx > 0 {
+		swapIdx = idx - 1
+	} else if dir == "down" && idx < len(sites)-1 {
+		swapIdx = idx + 1
+	}
+	if swapIdx != idx {
+		sites[idx], sites[swapIdx] = sites[swapIdx], sites[idx]
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := nowISO()
+	for i, site := range sites {
+		if _, err := tx.Exec(`UPDATE sites SET sort_order = ?, updated_at = ? WHERE id = ?`, i+1, now, site.ID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.ListSites(false)
+}
+
+func (s *Store) DeleteSite(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM sites WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) UpdateSiteFetchStatus(id int64, fetchedAt string, lastError string) error {
+	_, err := s.db.Exec(`UPDATE sites SET last_fetched_at=?, last_error=?, updated_at=? WHERE id=?`, fetchedAt, lastError, nowISO(), id)
+	return err
+}
+
+func (s *Store) GetSite(id int64) (Site, error) {
+	row := s.db.QueryRow(`
+		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector,
+		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
+		       s.created_at, s.updated_at,
+		       COUNT(a.id) AS article_count,
+		       COALESCE(SUM(CASE WHEN a.is_read = 0 THEN 1 ELSE 0 END), 0) AS unread_count
+		FROM sites s
+		LEFT JOIN articles a ON a.site_id = s.id
+		WHERE s.id = ?
+		GROUP BY s.id`, id)
+	return scanSite(row)
+}
+
+func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
+	query := `
+		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector,
+		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
+		       s.created_at, s.updated_at,
+		       COUNT(a.id) AS article_count,
+		       COALESCE(SUM(CASE WHEN a.is_read = 0 THEN 1 ELSE 0 END), 0) AS unread_count
+		FROM sites s
+		LEFT JOIN articles a ON a.site_id = s.id`
+	if enabledOnly {
+		query += ` WHERE s.enabled = 1`
+	}
+	query += ` GROUP BY s.id ORDER BY s.sort_order ASC, s.id ASC`
+
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	sites := make([]Site, 0)
+	for rows.Next() {
+		site, err := scanSite(rows)
+		if err != nil {
+			return nil, err
+		}
+		sites = append(sites, site)
+	}
+	return sites, rows.Err()
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanSite(row rowScanner) (Site, error) {
+	var site Site
+	var kind, renderMode string
+	var enabled int
+	err := row.Scan(
+		&site.ID, &site.Name, &site.URL, &kind, &renderMode,
+		&site.ListSelector, &site.TitleSelector, &site.ContentSelector,
+		&site.RefreshIntervalMin, &site.MaxArticles, &enabled, &site.SortOrder,
+		&site.LastFetchedAt, &site.LastError, &site.CreatedAt, &site.UpdatedAt,
+		&site.ArticleCount, &site.UnreadCount,
+	)
+	if err != nil {
+		return Site{}, err
+	}
+	site.Kind = SiteKind(kind)
+	site.RenderMode = RenderMode(renderMode)
+	site.Enabled = enabled != 0
+	return site, nil
+}
+
+func (s *Store) UpsertArticles(siteID int64, articles []Article, maxKeep int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := nowISO()
+	stmt, err := tx.Prepare(`
+		INSERT INTO articles (site_id, external_key, title, url, author, published_at, summary, content_text, image_url, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(site_id, external_key) DO UPDATE SET
+			title = excluded.title,
+			url = excluded.url,
+			author = CASE WHEN excluded.author != '' THEN excluded.author ELSE articles.author END,
+			published_at = CASE WHEN excluded.published_at != '' THEN excluded.published_at ELSE articles.published_at END,
+			summary = CASE WHEN excluded.summary != '' THEN excluded.summary ELSE articles.summary END,
+			content_text = CASE WHEN excluded.content_text != '' THEN excluded.content_text ELSE articles.content_text END,
+			image_url = CASE WHEN excluded.image_url != '' THEN excluded.image_url ELSE articles.image_url END,
+			fetched_at = excluded.fetched_at
+	`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	// Insert in reverse order so the first item in the feed/page gets the highest id
+	// when ordering newest-first by id DESC.
+	for i := len(articles) - 1; i >= 0; i-- {
+		a := articles[i]
+		key := strings.TrimSpace(a.ExternalKey)
+		if key == "" {
+			key = strings.TrimSpace(a.URL)
+		}
+		if key == "" {
+			key = strings.TrimSpace(a.Title)
+		}
+		if key == "" {
+			continue
+		}
+		fetched := a.FetchedAt
+		if fetched == "" {
+			fetched = now
+		}
+		if _, err := stmt.Exec(siteID, key, a.Title, a.URL, a.Author, a.PublishedAt, a.Summary, a.ContentText, a.ImageURL, fetched); err != nil {
+			return err
+		}
+	}
+
+	if maxKeep > 0 {
+		_, err = tx.Exec(`
+			DELETE FROM articles
+			WHERE site_id = ? AND id NOT IN (
+				SELECT id FROM articles WHERE site_id = ? ORDER BY fetched_at DESC, id DESC LIMIT ?
+			)`, siteID, siteID, maxKeep)
+		if err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSummary, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.db.Query(`
+		SELECT id, site_id, title, url, author, published_at, summary,
+		       CASE WHEN image_url != '' THEN 1 ELSE 0 END,
+		       CASE WHEN content_text != '' THEN 1 ELSE 0 END,
+		       is_read
+		FROM articles
+		WHERE site_id = ?
+		ORDER BY fetched_at DESC, id DESC
+		LIMIT ? OFFSET ?`, siteID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]ArticleSummary, 0)
+	for rows.Next() {
+		var item ArticleSummary
+		var hasImage, hasContent, isRead int
+		if err := rows.Scan(&item.ID, &item.SiteID, &item.Title, &item.URL, &item.Author, &item.PublishedAt, &item.Summary, &hasImage, &hasContent, &isRead); err != nil {
+			return nil, err
+		}
+		item.HasImage = hasImage != 0
+		item.HasContent = hasContent != 0
+		item.IsRead = isRead != 0
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) GetArticle(id int64) (Article, error) {
+	var a Article
+	var isRead int
+	err := s.db.QueryRow(`
+		SELECT a.id, a.site_id, s.name, a.external_key, a.title, a.url, a.author, a.published_at, a.summary, a.content_text, a.image_url, a.is_read, a.fetched_at
+		FROM articles a
+		JOIN sites s ON s.id = a.site_id
+		WHERE a.id = ?`, id).Scan(
+		&a.ID, &a.SiteID, &a.SiteName, &a.ExternalKey, &a.Title, &a.URL, &a.Author,
+		&a.PublishedAt, &a.Summary, &a.ContentText, &a.ImageURL, &isRead, &a.FetchedAt,
+	)
+	if err != nil {
+		return Article{}, err
+	}
+	a.IsRead = isRead != 0
+	return a, nil
+}
+
+func (s *Store) UpdateArticleContent(id int64, contentText string, imageURL string) error {
+	_, err := s.db.Exec(`
+		UPDATE articles
+		SET content_text = ?,
+		    image_url = CASE WHEN ? != '' THEN ? ELSE image_url END
+		WHERE id = ?`, contentText, imageURL, imageURL, id)
+	return err
+}
+
+func (s *Store) MarkArticleRead(id int64, read bool) error {
+	v := 0
+	if read {
+		v = 1
+	}
+	_, err := s.db.Exec(`UPDATE articles SET is_read = ? WHERE id = ?`, v, id)
+	return err
+}
+
+func (s *Store) GetServerConfig() (ServerConfig, error) {
+	cfg := DefaultServerConfig()
+	var raw string
+	err := s.db.QueryRow(`SELECT value FROM config WHERE key = 'server_config'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return DefaultServerConfig(), nil
+	}
+	if cfg.Host == "" {
+		cfg.Host = "0.0.0.0"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = 4174
+	}
+	return cfg, nil
+}
+
+func (s *Store) SaveServerConfig(cfg ServerConfig) (ServerConfig, error) {
+	if cfg.Host == "" {
+		cfg.Host = "0.0.0.0"
+	}
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		cfg.Port = 4174
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return cfg, err
+	}
+	_, err = s.db.Exec(`
+		INSERT INTO config (key, value) VALUES ('server_config', ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
+	return cfg, err
+}

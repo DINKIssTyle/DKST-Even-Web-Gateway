@@ -1,0 +1,398 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"dkst-even-web-gateway/internal/scraper"
+	"dkst-even-web-gateway/internal/store"
+)
+
+func makeTestPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.RGBA{R: 120, G: 240, B: 120, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestGatewayAPIAuthAndEndpoints(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	_, _ = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		APIToken:            "tok-xyz",
+		AllowPrivateNetwork: true,
+	})
+
+	site, err := st.CreateSite(store.Site{Name: "Tech News", URL: "https://example.com", Kind: store.SiteKindHTMLList, Enabled: true})
+	if err != nil {
+		t.Fatalf("create site: %v", err)
+	}
+	_ = st.UpsertArticles(site.ID, []store.Article{
+		{ExternalKey: "k1", Title: "Article One", URL: "https://example.com/1", ContentText: "Readable content one"},
+	}, 10)
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	handler := gw.Handler()
+
+	// 1. Missing token -> 401
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+
+	// 2. Valid token -> 200 on /api/sites
+	req = httptest.NewRequest(http.MethodGet, "/api/sites", nil)
+	req.Header.Set("Authorization", "Bearer tok-xyz")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/sites, got %d", rec.Code)
+	}
+	var sitesResp struct {
+		Sites []store.Site `json:"sites"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sitesResp); err != nil || len(sitesResp.Sites) != 1 {
+		t.Fatalf("unexpected sites response: %s", rec.Body.String())
+	}
+
+	// 3. /api/sites/1/articles -> 200
+	req = httptest.NewRequest(http.MethodGet, "/api/sites/1/articles", nil)
+	req.Header.Set("Authorization", "Bearer tok-xyz")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on articles list, got %d", rec.Code)
+	}
+
+	// 4. /api/articles/1 -> 200 with cached contentText
+	req = httptest.NewRequest(http.MethodGet, "/api/articles/1", nil)
+	req.Header.Set("Authorization", "Bearer tok-xyz")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on article detail, got %d", rec.Code)
+	}
+	var artResp struct {
+		Article store.Article `json:"article"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &artResp); err != nil || artResp.Article.ContentText != "Readable content one" {
+		t.Fatalf("unexpected article detail: %s", rec.Body.String())
+	}
+}
+
+func TestEndToEndGatewayFlow(t *testing.T) {
+	pngBytes := makeTestPNG(t)
+	var articlePageHits atomic.Int32
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rss.xml":
+			w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Mock RSS</title>
+<item>
+  <title>RSS Headline One</title>
+  <link>/article/rss-1</link>
+  <description>Short teaser</description>
+  <enclosure url="/assets/cover.png" type="image/png" />
+</item>
+</channel></rss>`))
+
+		case "/list":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<html><body><main>
+				<article class="card">
+					<h2><a href="/article/html-1">HTML List Article Title</a></h2>
+					<img src="" data-src="/assets/cover.png" />
+				</article>
+			</main></body></html>`))
+
+		case "/article/rss-1", "/article/html-1":
+			articlePageHits.Add(1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<html><head><title>Full Article</title><meta property="og:image" content="/assets/cover.png"></head>
+				<body><div class="post-body"><p>First full paragraph for Even Realities glasses.</p><p>Second paragraph cached in SQLite.</p></div></body></html>`))
+
+		case "/single":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<html><head><title>Single Page Brief</title></head>
+				<body><main><article class="solo"><p>Standalone weather and schedule briefing for glasses.</p></article></main></body></html>`))
+
+		case "/assets/cover.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	const token = "e2e-secret-token"
+	_, err = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		APIToken:            token,
+		AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	rssSite, err := st.CreateSite(store.Site{
+		Name:            "Mock RSS",
+		URL:             upstream.URL + "/rss.xml",
+		Kind:            store.SiteKindRSS,
+		ContentSelector: ".post-body",
+		Enabled:         true,
+	})
+	if err != nil {
+		t.Fatalf("create rss site: %v", err)
+	}
+	listSite, err := st.CreateSite(store.Site{
+		Name:            "Mock List",
+		URL:             upstream.URL + "/list",
+		Kind:            store.SiteKindHTMLList,
+		ListSelector:    "article.card",
+		TitleSelector:   "h2 a",
+		ContentSelector: ".post-body",
+		Enabled:         true,
+	})
+	if err != nil {
+		t.Fatalf("create list site: %v", err)
+	}
+	singleSite, err := st.CreateSite(store.Site{
+		Name:            "Mock Single",
+		URL:             upstream.URL + "/single",
+		Kind:            store.SiteKindSinglePage,
+		ContentSelector: "article.solo",
+		Enabled:         true,
+	})
+	if err != nil {
+		t.Fatalf("create single site: %v", err)
+	}
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	gwSrv := httptest.NewServer(gw.Handler())
+	defer gwSrv.Close()
+
+	doReq := func(method, path string, bearer string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, gwSrv.URL+path, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("http %s %s: %v", method, path, err)
+		}
+		return resp
+	}
+
+	// 1. Bearer auth enforcement
+	resp := doReq(http.MethodGet, "/api/sites", "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
+	}
+	resp = doReq(http.MethodGet, "/api/sites", "wrong-token")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", resp.StatusCode)
+	}
+
+	// 2. Fetch RSS site articles (triggers auto-fetch on first access)
+	resp = doReq(http.MethodGet, "/api/sites/"+strconv.FormatInt(rssSite.ID, 10)+"/articles", token)
+	var rssArticlesResp struct {
+		Articles []store.ArticleSummary `json:"articles"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&rssArticlesResp); err != nil {
+		t.Fatalf("decode rss articles: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(rssArticlesResp.Articles) != 1 {
+		t.Fatalf("expected 1 rss article, got status=%d len=%d", resp.StatusCode, len(rssArticlesResp.Articles))
+	}
+	if !rssArticlesResp.Articles[0].HasImage {
+		t.Fatal("expected rss article to have resolved image")
+	}
+
+	// 3. On-demand article content extraction & caching
+	artID := rssArticlesResp.Articles[0].ID
+	resp = doReq(http.MethodGet, "/api/articles/"+strconv.FormatInt(artID, 10), token)
+	var artDetail struct {
+		Article store.Article `json:"article"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&artDetail); err != nil {
+		t.Fatalf("decode article detail: %v", err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(artDetail.Article.ContentText, "First full paragraph for Even Realities glasses.") {
+		t.Fatalf("unexpected extracted article content: %q", artDetail.Article.ContentText)
+	}
+	if hits := articlePageHits.Load(); hits != 1 {
+		t.Fatalf("expected 1 upstream article hit, got %d", hits)
+	}
+
+	// Second request should serve cached content from SQLite without hitting upstream again
+	resp = doReq(http.MethodGet, "/api/articles/"+strconv.FormatInt(artID, 10), token)
+	resp.Body.Close()
+	if hits := articlePageHits.Load(); hits != 1 {
+		t.Fatalf("expected cached article content (still 1 upstream hit), got %d", hits)
+	}
+
+	// Mark article as read
+	resp = doReq(http.MethodPost, "/api/articles/"+strconv.FormatInt(artID, 10)+"/read", token)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on mark read, got %d", resp.StatusCode)
+	}
+
+	// 4. HTML list site auto-fetch
+	resp = doReq(http.MethodGet, "/api/sites/"+strconv.FormatInt(listSite.ID, 10)+"/articles", token)
+	var listResp struct {
+		Articles []store.ArticleSummary `json:"articles"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&listResp); err != nil {
+		t.Fatalf("decode html list articles: %v", err)
+	}
+	resp.Body.Close()
+	if len(listResp.Articles) != 1 || listResp.Articles[0].Title != "HTML List Article Title" {
+		t.Fatalf("unexpected html list articles: %+v", listResp.Articles)
+	}
+
+	// 5. Single page site auto-fetch
+	resp = doReq(http.MethodGet, "/api/sites/"+strconv.FormatInt(singleSite.ID, 10)+"/articles", token)
+	var singleResp struct {
+		Articles []store.ArticleSummary `json:"articles"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&singleResp); err != nil {
+		t.Fatalf("decode single page articles: %v", err)
+	}
+	resp.Body.Close()
+	if len(singleResp.Articles) != 1 || !singleResp.Articles[0].HasContent {
+		t.Fatalf("unexpected single page articles: %+v", singleResp.Articles)
+	}
+
+	// 6. Image proxy with ?token= auth
+	imgTarget := url.QueryEscape(upstream.URL + "/assets/cover.png")
+	resp = doReq(http.MethodGet, "/api/image?url="+imgTarget+"&token="+token, "")
+	var gotImg bytes.Buffer
+	_, _ = gotImg.ReadFrom(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from image proxy, got %d", resp.StatusCode)
+	}
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "image/png") {
+		t.Fatalf("expected image/png content-type, got %q", resp.Header.Get("Content-Type"))
+	}
+	if !bytes.Equal(gotImg.Bytes(), pngBytes) {
+		t.Fatalf("proxied PNG bytes mismatch: got %d bytes, want %d", gotImg.Len(), len(pngBytes))
+	}
+
+	// 7. SSRF protection: disable AllowPrivateNetwork and verify loopback image proxy is blocked with 403
+	_, err = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		APIToken:            token,
+		AllowPrivateNetwork: false,
+	})
+	if err != nil {
+		t.Fatalf("disable allowPrivateNetwork: %v", err)
+	}
+	resp = doReq(http.MethodGet, "/api/image?url="+imgTarget+"&token="+token, "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for loopback image proxy with SSRF protection enabled, got %d", resp.StatusCode)
+	}
+}
+
+func pickFreePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("pick free port: %v", err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func TestGatewayServerRestartOnPortChange(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	port1 := pickFreePort(t)
+	port2 := pickFreePort(t)
+	if port1 == port2 {
+		port2 = pickFreePort(t)
+	}
+
+	_, err = st.SaveServerConfig(store.ServerConfig{Host: "127.0.0.1", Port: port1})
+	if err != nil {
+		t.Fatalf("save initial config: %v", err)
+	}
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	defer func() { _, _ = gw.Stop() }()
+
+	status, err := gw.Start()
+	if err != nil || !status.Running || status.Port != port1 {
+		t.Fatalf("start failed: status=%+v err=%v", status, err)
+	}
+
+	// Change port in config and trigger RestartIfEndpointChanged
+	_, err = st.SaveServerConfig(store.ServerConfig{Host: "127.0.0.1", Port: port2})
+	if err != nil {
+		t.Fatalf("save updated config: %v", err)
+	}
+	newStatus, restarted, err := gw.RestartIfEndpointChanged()
+	if err != nil || !restarted || !newStatus.Running || newStatus.Port != port2 {
+		t.Fatalf("expected clean restart on port %d, got status=%+v restarted=%v err=%v", port2, newStatus, restarted, err)
+	}
+
+	resp, err := http.Get(newStatus.LocalURL + "/api/health")
+	if err != nil {
+		t.Fatalf("health check on restarted port failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on restarted /api/health, got %d", resp.StatusCode)
+	}
+}

@@ -1,0 +1,208 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"dkst-even-web-gateway/internal/scraper"
+)
+
+const GatewayVersion = "0.1.0"
+
+func (s *GatewayServer) buildMux() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/sites", s.handleSites)
+	mux.HandleFunc("/api/sites/", s.handleSiteSubroutes)
+	mux.HandleFunc("/api/articles/", s.handleArticleSubroutes)
+	mux.HandleFunc("/api/image", s.handleImageProxy)
+	return s.withCORSAndAuth(mux)
+}
+
+func (s *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	sites, err := s.store.ListSites(true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"name":      "DKST-Even-Web-Gateway",
+		"version":   GatewayVersion,
+		"siteCount": len(sites),
+	})
+}
+
+func (s *GatewayServer) handleSites(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	sites, err := s.store.ListSites(true)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sites": sites})
+}
+
+func (s *GatewayServer) handleSiteSubroutes(w http.ResponseWriter, r *http.Request) {
+	// Expected: /api/sites/{id}/articles or /api/sites/{id}/refresh
+	rest := strings.TrimPrefix(r.URL.Path, "/api/sites/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) != 2 {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	siteID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || siteID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid site id")
+		return
+	}
+
+	switch parts[1] {
+	case "articles":
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		site, err := s.store.GetSite(siteID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "site not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		// Auto-fetch on first access if site has never been fetched
+		if site.LastFetchedAt == "" && site.ArticleCount == 0 {
+			if updated, err := s.scraper.RefreshSite(r.Context(), siteID); err == nil {
+				site = updated
+			} else if reloaded, getErr := s.store.GetSite(siteID); getErr == nil {
+				site = reloaded
+			}
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		if limit <= 0 {
+			limit = 40
+		}
+		articles, err := s.store.ListArticles(siteID, limit, offset)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"site":     site,
+			"articles": articles,
+		})
+
+	case "refresh":
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		site, err := s.scraper.RefreshSite(r.Context(), siteID)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		articles, err := s.store.ListArticles(siteID, 40, 0)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"site":     site,
+			"articles": articles,
+		})
+
+	default:
+		writeError(w, http.StatusNotFound, "not found")
+	}
+}
+
+func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Request) {
+	// Expected: /api/articles/{id} or /api/articles/{id}/read
+	rest := strings.TrimPrefix(r.URL.Path, "/api/articles/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) < 1 || len(parts) > 2 {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	articleID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || articleID <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid article id")
+		return
+	}
+
+	if len(parts) == 1 {
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		article, err := s.scraper.EnsureArticleContent(r.Context(), articleID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "article not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"article": article})
+		return
+	}
+
+	if parts[1] == "read" {
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if err := s.store.MarkArticleRead(articleID, true); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	writeError(w, http.StatusNotFound, "not found")
+}
+
+func (s *GatewayServer) handleImageProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	target := strings.TrimSpace(r.URL.Query().Get("url"))
+	if target == "" {
+		writeError(w, http.StatusBadRequest, "missing url parameter")
+		return
+	}
+	res, err := s.scraper.Fetcher().FetchImage(r.Context(), target)
+	if err != nil {
+		switch {
+		case errors.Is(err, scraper.ErrPrivateHost):
+			writeError(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, scraper.ErrDisallowedURL):
+			writeError(w, http.StatusBadRequest, err.Error())
+		default:
+			writeError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	w.Header().Set("Content-Type", res.ContentType)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res.Body)
+}

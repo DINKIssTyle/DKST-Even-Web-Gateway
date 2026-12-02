@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+dist/
+test-results/
+playwright-report/
+desktop/build/bin/
+desktop/data/
+*.db
+*.db-shm
+*.db-wal
