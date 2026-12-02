@@ -5,30 +5,77 @@
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지)를 등록하면, **Even Realities 안경 플러그인(EHPK)**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 안경에서 탐색하고 읽을 수 있는 시스템입니다.
+데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지)를 등록하면, **Even Realities 안경 플러그인(EHPK)**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 안경에서 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 안경에서 보고 있는 아티클 전체를 즉시 번역·요약·커스텀 프롬프트로 처리할 수 있습니다.
 
 ## 구성
 
-- [`desktop/`](desktop/): Go + Wails v2 네이티브 데스크탑 게이트웨이 앱 (SQLite 저장소, Hybrid RSS/HTML/CSS/Headless 수집기, REST API 서버, 관리 GUI)
+- [`desktop/`](desktop/): Go + Wails v2 네이티브 데스크탑 게이트웨이 앱 (SQLite 저장소, Hybrid RSS/HTML/CSS/Headless 수집기, 서버측 이미지 최적화, OpenAI 호환 AI 클라이언트, REST API 서버, 관리 GUI 및 시스템 트레이)
 - [`even-plugin/`](even-plugin/): Even Realities G1/G2 안경 플러그인 (Vite + TypeScript + `@evenrealities/even_hub_sdk` 0.0.16 + `@evenrealities/pretext`, `dkst-even-web-gateway.ehpk`)
+
+## 주요 기능
+
+### 데스크탑 게이트웨이 앱 (`desktop/`)
+
+- **다양한 웹 소스 수집**: Auto(RSS → HTML 목록 → 단일 페이지), RSS/Atom 피드, HTML 목록, 단일 웹페이지 지원; 정적 HTTP(고속) 및 Headless Chrome(JS/SPA) 렌더링 모드 선택 가능
+- **유연한 파서 및 필터링**: 목록·제목·본문 CSS 셀렉터(본문은 `,`로 다중 셀렉터 지정 가능), 미지정 시 Readability 자동 본문 추출, `,`로 구분한 제목 제외 키워드 필터링
+- **사이트 관리**: 드래그 앤 드롭 및 위/아래 버튼으로 사이트 순서 정렬, 개별/전체 새로고침, 저장 전 파싱 테스트 미리보기
+- **이미지 최적화**: 본문 대표 이미지 우선 추출 및 사이트 공통 로고 자동 제외, 서버측 `288×144` 이내 리사이즈 프록시로 모바일·안경 대역폭 절감
+- **원격 연결 및 시스템 통합**: 로컬 LAN(Wi-Fi) 및 Cloudflare Quick Tunnel(HTTPS) 지원, 선택적 API Bearer 토큰 인증, 시스템 트레이 상주 및 로그인 시 자동 실행
+- **OpenAI 호환 AI 연동**:
+  - 상단 **`AI`** 버튼 모달에서 `host:port`만 입력해도 `http://`와 `/v1` 경로를 자동 보완하며, API 키(선택), 모델 목록 갱신·드롭다운 선택, 연결 테스트, 사용자 지정 프롬프트 1~3 등록을 지원
+  - 사이트 설정 우측 **`AI`** 탭에서 사이트별 제목·본문 자동 AI 처리 프롬프트를 지정 가능 (원문은 SQLite에 보존하고 AI 결과를 별도 캐시)
+
+### Even Realities 안경 플러그인 (`even-plugin/`)
+
+- **3단계 안경 탐색**: `사이트 목록` → `아티클 목록` → `아티클 리더` 구조, 4개 언어(한국어, English, 日本語, 简体中文) 및 도움말 메뉴 지원
+- **안경 제스처 조작**:
+  - 스크롤로 목록·본문 이동, 본문 끝/처음에서 스크롤 시 다음·이전 아티클로 자동 이동
+  - 사이트 또는 아티클 목록에서 길게 누르기(롱탭)로 해당 사이트 즉시 새로고침
+  - 리더에서 한 번 탭으로 자동 스크롤 토글(또는 다음 페이지 이동), 두 번 탭으로 방금 읽던 아티클 위치의 목록으로 복귀
+- **4가지 이미지 표시 모드**: 첫 페이지 이미지 전용(커버, `288×144` 중앙 정렬), 첫 페이지만 본문 위 중앙 표시, 항상 표시, 끄기 지원; BT.601 16단계 그레이스케일 변환 및 항목별 밝기·이미지 크기 조절
+- **안경 AI 메뉴**:
+  - 리더 화면의 **`Menu` → `AI`**(또는 폰 UI `AI` 버튼)에서 **사용자 언어로 번역**, **내용 요약**, **사용자 지정 프롬프트 1~3** 실행
+  - 서버에 캐시된 아티클 전체 원문을 AI가 직접 처리하며, 처리 중 상단 헤더에 `AI 처리 중.` → `..` → `...` 애니메이션 표시
+  - 처리 중 안경 더블탭 또는 폰 UI **`AI 중지`**로 업스트림 AI 요청을 즉시 취소하고 리더 화면 유지; AI 결과 보기 중 더블탭 또는 **`원문 보기`**로 원문 복귀
+
+## 게이트웨이 REST API
+
+| 엔드포인트 | 설명 |
+|---|---|
+| `GET /api/health` | 서버 상태 및 등록 사이트 수 확인 |
+| `GET /api/sites` | 활성화된 사이트 목록 조회 |
+| `GET /api/sites/:id/articles` | 사이트 아티클 목록 조회 |
+| `POST /api/sites/:id/refresh` | 사이트 즉시 새로고침 |
+| `GET /api/articles/:id` | 아티클 상세 본문 조회 (필요 시 온디맨드 추출) |
+| `POST /api/articles/:id/read` | 아티클 읽음 표시 |
+| `GET /api/ai/status` | AI 활성화 여부, 모델, 사용자 지정 프롬프트 상태 조회 |
+| `POST /api/articles/:id/ai` | 캐시된 아티클 전체에 AI 액션(`translate`, `summarize`, `custom1~3`) 실행 |
+| `GET /api/image?url=...` | 대표 이미지 리사이즈 프록시 |
 
 ## 빠른 시작
 
-### 1. 데스크탑 서버 실행
+### 1. 데스크탑 서버 실행 및 빌드
+
 ```sh
 cd desktop
 wails dev
-# 또는 빌드:
+# 프로덕션 빌드:
 wails build
+# 테스트:
+go test -race ./...
 ```
 
-### 2. 안경 플러그인 개발 및 EHPK 빌드
+### 2. 안경 플러그인 개발, 테스트 및 EHPK 빌드
+
 ```sh
 cd even-plugin
 npm ci
 npm run dev
-# EHPK 패키지 생성:
+# 단위 테스트 및 브라우저 E2E 테스트:
+npm test
+npm run test:browser
+# EHPK 패키지 생성 (dkst-even-web-gateway.ehpk):
 npm run build:ehpk
 ```
 
-(C) 2026, DINKI'ssTyle
+Copyright (C) 2026 DINKI'ssTyle. All rights reserved.
