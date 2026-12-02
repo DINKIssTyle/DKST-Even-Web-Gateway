@@ -575,13 +575,17 @@ func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSumm
 		offset = 0
 	}
 	rows, err := s.db.Query(`
-		SELECT id, site_id, title, ai_title, url, author, published_at, summary,
-		       CASE WHEN image_url != '' THEN 1 ELSE 0 END,
-		       CASE WHEN content_text != '' THEN 1 ELSE 0 END,
-		       is_read
-		FROM articles
-		WHERE site_id = ?
-		ORDER BY fetched_at DESC, id DESC
+		SELECT a.id, a.site_id, a.title,
+		       CASE WHEN a.ai_title != '' AND (s.title_ai_prompt = '' OR a.ai_title_prompt = s.title_ai_prompt) THEN a.ai_title ELSE '' END,
+		       a.url, a.author, a.published_at, a.summary,
+		       CASE WHEN a.image_url != '' THEN 1 ELSE 0 END,
+		       CASE WHEN a.content_text != '' THEN 1 ELSE 0 END,
+		       CASE WHEN a.ai_content != '' AND (s.content_ai_prompt = '' OR a.ai_content_prompt = s.content_ai_prompt) THEN 1 ELSE 0 END,
+		       a.is_read
+		FROM articles a
+		JOIN sites s ON s.id = a.site_id
+		WHERE a.site_id = ?
+		ORDER BY a.fetched_at DESC, a.id DESC
 		LIMIT ? OFFSET ?`, siteID, limit, offset)
 	if err != nil {
 		return nil, err
@@ -591,12 +595,13 @@ func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSumm
 	items := make([]ArticleSummary, 0)
 	for rows.Next() {
 		var item ArticleSummary
-		var hasImage, hasContent, isRead int
-		if err := rows.Scan(&item.ID, &item.SiteID, &item.Title, &item.AITitle, &item.URL, &item.Author, &item.PublishedAt, &item.Summary, &hasImage, &hasContent, &isRead); err != nil {
+		var hasImage, hasContent, hasAIContent, isRead int
+		if err := rows.Scan(&item.ID, &item.SiteID, &item.Title, &item.AITitle, &item.URL, &item.Author, &item.PublishedAt, &item.Summary, &hasImage, &hasContent, &hasAIContent, &isRead); err != nil {
 			return nil, err
 		}
 		item.HasImage = hasImage != 0
 		item.HasContent = hasContent != 0
+		item.HasAIContent = hasAIContent != 0
 		item.IsRead = isRead != 0
 		items = append(items, item)
 	}
@@ -733,6 +738,9 @@ func (s *Store) GetServerConfig() (ServerConfig, error) {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = 4174
 	}
+	if cfg.IdlePauseMinutes < 0 {
+		cfg.IdlePauseMinutes = 0
+	}
 	return cfg, nil
 }
 
@@ -742,6 +750,9 @@ func (s *Store) SaveServerConfig(cfg ServerConfig) (ServerConfig, error) {
 	}
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		cfg.Port = 4174
+	}
+	if cfg.IdlePauseMinutes < 0 {
+		cfg.IdlePauseMinutes = 0
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {

@@ -53,27 +53,29 @@ type Article struct {
 	Author          string `json:"author"`
 	PublishedAt     string `json:"publishedAt"`
 	Summary         string `json:"summary"`
-	ContentText     string `json:"contentText"`
-	AIContent       string `json:"aiContent,omitempty"`
-	AITitlePrompt   string `json:"-"`
-	AIContentPrompt string `json:"-"`
-	ImageURL        string `json:"imageUrl"`
-	IsRead          bool   `json:"isRead"`
-	FetchedAt       string `json:"fetchedAt"`
+	ContentText      string `json:"contentText"`
+	AIContent        string `json:"aiContent,omitempty"`
+	AIContentPending bool   `json:"aiContentPending,omitempty"`
+	AITitlePrompt    string `json:"-"`
+	AIContentPrompt  string `json:"-"`
+	ImageURL         string `json:"imageUrl"`
+	IsRead           bool   `json:"isRead"`
+	FetchedAt        string `json:"fetchedAt"`
 }
 
 type ArticleSummary struct {
-	ID          int64  `json:"id"`
-	SiteID      int64  `json:"siteId"`
-	Title       string `json:"title"`
-	AITitle     string `json:"aiTitle,omitempty"`
-	URL         string `json:"url"`
-	Author      string `json:"author"`
-	PublishedAt string `json:"publishedAt"`
-	Summary     string `json:"summary"`
-	HasImage    bool   `json:"hasImage"`
-	HasContent  bool   `json:"hasContent"`
-	IsRead      bool   `json:"isRead"`
+	ID           int64  `json:"id"`
+	SiteID       int64  `json:"siteId"`
+	Title        string `json:"title"`
+	AITitle      string `json:"aiTitle,omitempty"`
+	URL          string `json:"url"`
+	Author       string `json:"author"`
+	PublishedAt  string `json:"publishedAt"`
+	Summary      string `json:"summary"`
+	HasImage     bool   `json:"hasImage"`
+	HasContent   bool   `json:"hasContent"`
+	HasAIContent bool   `json:"hasAiContent,omitempty"`
+	IsRead       bool   `json:"isRead"`
 }
 
 type AICustomPrompt struct {
@@ -110,6 +112,7 @@ type ServerConfig struct {
 	ChromePath          string `json:"chromePath"`
 	AutoStartServer     bool   `json:"autoStartServer"`
 	LaunchAtLogin       bool   `json:"launchAtLogin"`
+	IdlePauseMinutes    int    `json:"idlePauseMinutes"`
 }
 
 func DefaultServerConfig() ServerConfig {
@@ -121,5 +124,6 @@ func DefaultServerConfig() ServerConfig {
 		ChromePath:          "",
 		AutoStartServer:     true,
 		LaunchAtLogin:       false,
+		IdlePauseMinutes:    10,
 	}
 }

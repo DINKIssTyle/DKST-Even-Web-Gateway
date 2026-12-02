@@ -19,6 +19,8 @@ import (
 
 type ServerStatus struct {
 	Running       bool     `json:"running"`
+	Idle          bool     `json:"idle"`
+	LastClientAt  string   `json:"lastClientAt,omitempty"`
 	Host          string   `json:"host"`
 	Port          int      `json:"port"`
 	LocalURL      string   `json:"localUrl"`
@@ -29,9 +31,10 @@ type ServerStatus struct {
 }
 
 type GatewayServer struct {
-	store   *store.Store
-	scraper *scraper.Service
-	onLog   func(string)
+	store          *store.Store
+	scraper        *scraper.Service
+	onLog          func(string)
+	onStatusChange func(ServerStatus)
 
 	mu       sync.Mutex
 	httpSrv  *http.Server
@@ -47,10 +50,37 @@ type GatewayServer struct {
 }
 
 func NewGatewayServer(st *store.Store, sc *scraper.Service, onLog func(string)) *GatewayServer {
-	return &GatewayServer{
+	gw := &GatewayServer{
 		store:   st,
 		scraper: sc,
 		onLog:   onLog,
+	}
+	if sc != nil {
+		sc.SetOnIdleChanged(func(idle bool) {
+			if idle {
+				gw.emitLog("Auto-refresh paused (idle — no recent plugin activity)")
+			} else {
+				gw.emitLog("Plugin connected — auto-refresh active")
+			}
+			gw.emitStatus()
+		})
+	}
+	return gw
+}
+
+func (s *GatewayServer) SetOnStatusChange(fn func(ServerStatus)) {
+	s.mu.Lock()
+	s.onStatusChange = fn
+	s.mu.Unlock()
+}
+
+func (s *GatewayServer) emitStatus() {
+	s.mu.Lock()
+	fn := s.onStatusChange
+	st := s.statusLocked()
+	s.mu.Unlock()
+	if fn != nil {
+		fn(st)
 	}
 }
 
@@ -175,8 +205,18 @@ func (s *GatewayServer) statusLocked() ServerStatus {
 			port = 4174
 		}
 	}
+	idle := false
+	lastClientAt := ""
+	if s.scraper != nil {
+		idle = s.running && s.scraper.IsIdle()
+		if last := s.scraper.LastClientActivity(); !last.IsZero() {
+			lastClientAt = last.Format(time.RFC3339)
+		}
+	}
 	return ServerStatus{
 		Running:       s.running,
+		Idle:          idle,
+		LastClientAt:  lastClientAt,
 		Host:          host,
 		Port:          port,
 		LocalURL:      fmt.Sprintf("http://127.0.0.1:%d", port),

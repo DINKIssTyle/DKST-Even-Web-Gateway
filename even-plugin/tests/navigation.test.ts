@@ -208,13 +208,58 @@ test('AI menu flow: reader -> ai_menu -> applyAIResult -> goBack restores origin
   assert.equal(nav.aiViewActive, true);
   assert.equal(nav.readerBodyText(4), 'Translated body text.');
 
-  // First goBack restores original article
-  assert.equal(nav.goBack(), true);
+  // Menu action restoreOriginalArticle still restores original text
+  assert.equal(nav.restoreOriginalArticle(), true);
   assert.equal(nav.screen, 'reader');
   assert.equal(nav.aiViewActive, false);
   assert.equal(nav.readerBodyText(4), 'Original body text.');
 
-  // Second goBack returns to articles list
+  // Apply AI result again -> double-tap goBack goes straight back to articles list
+  nav.applyAIResult('AI', 'Original Title', 'Translated body text.');
   assert.equal(nav.goBack(), true);
   assert.equal(nav.screen, 'articles');
+  assert.equal(nav.aiViewActive, false);
+});
+
+test('article list prefixes [AI] when aiTitle or hasAiContent is present', () => {
+  const nav = new NavigationState();
+  const site = { id: 1, name: 'News', url: 'https://news.example', kind: 'rss', articleCount: 3, unreadCount: 2, lastFetchedAt: '', lastError: '' };
+  nav.enterSite(site, [
+    { id: 1, siteId: 1, title: 'Raw Title', url: 'https://a/1', author: '', publishedAt: '', summary: '', hasImage: false, hasContent: true, isRead: false },
+    { id: 2, siteId: 1, title: 'Raw Two', aiTitle: '번역된 제목', url: 'https://a/2', author: '', publishedAt: '', summary: '', hasImage: false, hasContent: true, isRead: false },
+    { id: 3, siteId: 1, title: 'Raw Three', url: 'https://a/3', author: '', publishedAt: '', summary: '', hasImage: false, hasContent: true, hasAiContent: true, isRead: true },
+  ]);
+  const entries = nav.buildArticleListEntries('< Prev', 'Next >', 'Empty');
+  assert.equal(entries[0].label, 'Raw Title');
+  assert.equal(entries[1].label, '[AI] 번역된 제목');
+  assert.equal(entries[2].label, '* [AI] Raw Three');
+});
+
+test('streaming applyAIResult with preserveOffset keeps user scroll position while appending lines', () => {
+  const nav = new NavigationState();
+  nav.openArticle({
+    id: 99,
+    siteId: 1,
+    title: 'Long Article',
+    url: 'https://example.com/99',
+    author: '',
+    publishedAt: '',
+    summary: '',
+    contentText: 'Original text.',
+    imageUrl: '',
+    isRead: false,
+  });
+
+  // First streamed chunk starts at offset 0
+  const chunk1 = 'Line one of translated text. '.repeat(20);
+  nav.applyAIResult('AI', 'Long Article', chunk1, false);
+  assert.equal(nav.lineOffset, 0);
+  assert.equal(nav.scrollReader(1, 4, 'page'), true);
+  assert.equal(nav.lineOffset, 4);
+
+  // Subsequent streamed chunk preserves offset 4
+  const chunk2 = chunk1 + 'More translated text arriving later. '.repeat(20);
+  nav.applyAIResult('AI', 'Long Article', chunk2, true);
+  assert.equal(nav.lineOffset, 4);
+  assert.ok(nav.bodyLines.length > 8);
 });

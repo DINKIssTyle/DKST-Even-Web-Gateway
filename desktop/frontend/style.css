@@ -40,6 +40,7 @@ input, textarea, select, code, .preview, .logs, .test-result {
   flex-shrink: 0;
 }
 .badge.on { background: #fef991; color: #232323; }
+.badge.idle { background: #e8eef5; color: #3b5571; }
 .badge.off { background: #e5e5e5; color: #666; }
 .topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .status-strip {

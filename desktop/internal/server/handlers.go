@@ -186,11 +186,19 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 		var req struct {
 			Action string `json:"action"`
 			Lang   string `json:"lang"`
+			Stream bool   `json:"stream"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
+
+		wantStream := req.Stream || strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream")
+		if wantStream {
+			s.handleArticleAIStream(w, r, articleID, req.Action, req.Lang)
+			return
+		}
+
 		result, err := s.scraper.RunArticleAI(r.Context(), articleID, req.Action, req.Lang)
 		if err != nil {
 			switch {
@@ -208,6 +216,80 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 	}
 
 	writeError(w, http.StatusNotFound, "not found")
+}
+
+func (s *GatewayServer) handleArticleAIStream(w http.ResponseWriter, r *http.Request, articleID int64, action string, lang string) {
+	flusher, _ := w.(http.Flusher)
+	headersSent := false
+
+	writeEvent := func(payload map[string]any) error {
+		if !headersSent {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Connection", "keep-alive")
+			w.Header().Set("X-Accel-Buffering", "no")
+			w.WriteHeader(http.StatusOK)
+			headersSent = true
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write([]byte("data: " + string(b) + "\n\n")); err != nil {
+			return err
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	}
+
+	result, err := s.scraper.RunArticleAIStream(
+		r.Context(),
+		articleID,
+		action,
+		lang,
+		func(title string, label string) error {
+			return writeEvent(map[string]any{
+				"type":  "meta",
+				"title": title,
+				"label": label,
+			})
+		},
+		func(delta string) error {
+			return writeEvent(map[string]any{
+				"type": "delta",
+				"text": delta,
+			})
+		},
+	)
+	if err != nil {
+		if !headersSent {
+			switch {
+			case errors.Is(err, context.Canceled):
+				writeError(w, 499, "request cancelled")
+			case errors.Is(err, sql.ErrNoRows):
+				writeError(w, http.StatusNotFound, "article not found")
+			default:
+				writeError(w, http.StatusBadGateway, err.Error())
+			}
+			return
+		}
+		if !errors.Is(err, context.Canceled) {
+			_ = writeEvent(map[string]any{
+				"type":  "error",
+				"error": err.Error(),
+			})
+		}
+		return
+	}
+
+	_ = writeEvent(map[string]any{
+		"type":        "done",
+		"title":       result.Title,
+		"contentText": result.ContentText,
+		"label":       result.Label,
+	})
 }
 
 func (s *GatewayServer) handleAIStatus(w http.ResponseWriter, r *http.Request) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"dkst-even-web-gateway/internal/ai"
@@ -40,14 +41,18 @@ type articleCall struct {
 }
 
 type Service struct {
-	store           *store.Store
-	fetcher         *Fetcher
-	aiClient        *ai.Client
-	mu              sync.Mutex
-	stopCh          chan struct{}
-	running         bool
-	inFlight        map[int64]*refreshCall
-	articleInFlight map[int64]*articleCall
+	store            *store.Store
+	fetcher          *Fetcher
+	aiClient         *ai.Client
+	mu               sync.Mutex
+	stopCh           chan struct{}
+	running          bool
+	inFlight         map[int64]*refreshCall
+	articleInFlight  map[int64]*articleCall
+	lastClientActive atomic.Int64
+	idleReported     atomic.Bool
+	onIdleChanged    func(idle bool)
+	nowFn            func() time.Time
 }
 
 func NewService(st *store.Store) *Service {
@@ -81,6 +86,70 @@ func (s *Service) AIClient() *ai.Client {
 	return s.aiClient
 }
 
+func (s *Service) SetOnIdleChanged(fn func(idle bool)) {
+	s.mu.Lock()
+	s.onIdleChanged = fn
+	s.mu.Unlock()
+}
+
+func (s *Service) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
+}
+
+// IsIdle reports whether background auto-refresh should pause due to no recent plugin activity.
+// Returns false when IdlePauseMinutes == 0 (idle pause disabled).
+func (s *Service) IsIdle() bool {
+	idleMins := 10
+	if cfg, err := s.store.GetServerConfig(); err == nil {
+		if cfg.IdlePauseMinutes <= 0 {
+			return false
+		}
+		idleMins = cfg.IdlePauseMinutes
+	}
+	lastNano := s.lastClientActive.Load()
+	if lastNano == 0 {
+		return true
+	}
+	return s.now().Sub(time.Unix(0, lastNano)) >= time.Duration(idleMins)*time.Minute
+}
+
+// LastClientActivity returns the timestamp of the last authenticated plugin API request, or zero if none.
+func (s *Service) LastClientActivity() time.Time {
+	lastNano := s.lastClientActive.Load()
+	if lastNano == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, lastNano).UTC()
+}
+
+// TouchClientActivity records a plugin API request. Returns true if the server just woke up from idle.
+func (s *Service) TouchClientActivity() bool {
+	wasIdle := s.IsIdle()
+	s.lastClientActive.Store(s.now().UnixNano())
+	s.idleReported.Store(false)
+	if wasIdle {
+		s.notifyIdleChanged(false)
+	}
+	return wasIdle
+}
+
+func (s *Service) notifyIdleChanged(idle bool) {
+	s.mu.Lock()
+	fn := s.onIdleChanged
+	s.mu.Unlock()
+	if fn != nil {
+		fn(idle)
+	}
+}
+
+// TriggerDueRefreshIfActive refreshes any enabled sites whose interval has elapsed if not idle.
+func (s *Service) TriggerDueRefreshIfActive() {
+	s.refreshDueSites()
+}
+
 func (s *Service) StartScheduler() {
 	s.mu.Lock()
 	if s.running {
@@ -89,6 +158,7 @@ func (s *Service) StartScheduler() {
 	}
 	s.stopCh = make(chan struct{})
 	s.running = true
+	s.idleReported.Store(s.IsIdle())
 	stopCh := s.stopCh
 	s.mu.Unlock()
 
@@ -117,12 +187,23 @@ func (s *Service) StopScheduler() {
 }
 
 func (s *Service) refreshDueSites() {
+	if s.IsIdle() {
+		if s.idleReported.CompareAndSwap(false, true) {
+			s.notifyIdleChanged(true)
+		}
+		return
+	}
+	s.idleReported.Store(false)
+
 	sites, err := s.store.ListSites(true)
 	if err != nil {
 		return
 	}
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	for _, site := range sites {
+		if s.IsIdle() {
+			return
+		}
 		if site.LastFetchedAt != "" {
 			if t, err := time.Parse(time.RFC3339, site.LastFetchedAt); err == nil {
 				if now.Sub(t) < time.Duration(site.RefreshIntervalMin)*time.Minute {
@@ -437,11 +518,7 @@ func (s *Service) EnsureArticleContent(ctx context.Context, articleID int64) (st
 		if article.ImageURL != "" && (isLikelySiteLogoURL(article.ImageURL) || s.store.IsRepeatedSiteImage(article.SiteID, article.ImageURL)) {
 			article.ImageURL = ""
 		}
-		if strings.TrimSpace(article.ContentText) != "" {
-			if site, siteErr := s.store.GetSite(article.SiteID); siteErr == nil {
-				s.maybeApplySiteContentAI(ctx, site, &article)
-			}
-		}
+		s.annotateArticleAIState(&article)
 		return article, nil
 	}
 
@@ -519,8 +596,39 @@ func (s *Service) fetchAndCacheArticleContent(ctx context.Context, article store
 		_ = s.store.ClearRepeatedSiteImages(article.SiteID)
 		article.ImageURL = ""
 	}
-	s.maybeApplySiteContentAI(ctx, site, &article)
+	s.annotateArticleAIState(&article)
 	return article, nil
+}
+
+// annotateArticleAIState clears stale AI fields (when a site's prompt changed) and marks
+// AIContentPending=true when the site has a content AI prompt that has not been processed yet.
+func (s *Service) annotateArticleAIState(article *store.Article) {
+	site, err := s.store.GetSite(article.SiteID)
+	if err != nil {
+		return
+	}
+	titlePrompt := strings.TrimSpace(site.TitleAIPrompt)
+	if titlePrompt != "" && strings.TrimSpace(article.AITitlePrompt) != titlePrompt {
+		article.AITitle = ""
+	}
+	contentPrompt := strings.TrimSpace(site.ContentAIPrompt)
+	if contentPrompt == "" {
+		article.AIContentPending = false
+		return
+	}
+	if article.AIContent != "" && strings.TrimSpace(article.AIContentPrompt) == contentPrompt {
+		article.AIContentPending = false
+		return
+	}
+	// Stale or missing AI content for the current site prompt
+	article.AIContent = ""
+	hasText := strings.TrimSpace(article.ContentText) != "" || strings.TrimSpace(article.Summary) != ""
+	if !hasText {
+		article.AIContentPending = false
+		return
+	}
+	aiCfg, cfgErr := s.store.GetAIConfig()
+	article.AIContentPending = cfgErr == nil && isAIConfigured(aiCfg)
 }
 
 // AIActionResult is returned when executing an on-demand AI action on a cached article.
@@ -623,9 +731,34 @@ func languageName(code string) string {
 	}
 }
 
-// RunArticleAI executes an on-demand AI action (translate, summarize, custom1..3)
+// RunArticleAI executes an on-demand AI action (site_content, translate, summarize, custom1..3)
 // against the server-cached original article text. Respects ctx cancellation immediately.
 func (s *Service) RunArticleAI(ctx context.Context, articleID int64, action string, targetLang string) (AIActionResult, error) {
+	return s.runArticleAIInternal(ctx, articleID, action, targetLang, false, nil, nil)
+}
+
+// RunArticleAIStream streams an on-demand AI action against the server-cached original article text.
+// onMeta is called once before streaming starts; onDelta is called for each visible text chunk.
+func (s *Service) RunArticleAIStream(
+	ctx context.Context,
+	articleID int64,
+	action string,
+	targetLang string,
+	onMeta func(title string, label string) error,
+	onDelta func(delta string) error,
+) (AIActionResult, error) {
+	return s.runArticleAIInternal(ctx, articleID, action, targetLang, true, onMeta, onDelta)
+}
+
+func (s *Service) runArticleAIInternal(
+	ctx context.Context,
+	articleID int64,
+	action string,
+	targetLang string,
+	stream bool,
+	onMeta func(title string, label string) error,
+	onDelta func(delta string) error,
+) (AIActionResult, error) {
 	aiCfg, err := s.store.GetAIConfig()
 	if err != nil {
 		return AIActionResult{}, err
@@ -646,12 +779,47 @@ func (s *Service) RunArticleAI(ctx context.Context, articleID int64, action stri
 		return AIActionResult{}, errors.New("article has no text content")
 	}
 
+	displayTitle := strings.TrimSpace(article.AITitle)
+	if displayTitle == "" {
+		displayTitle = article.Title
+	}
+
 	langName := languageName(targetLang)
 	sysPrompt := "You are an assistant formatting articles for a compact monochrome smart glasses reader. Respond in clean plain text only (no markdown headings, no bold/italic markers, no code fences)."
 	var instruction string
 	var label string
+	var cacheSitePrompt string
 
 	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "site_content":
+		site, siteErr := s.store.GetSite(article.SiteID)
+		if siteErr != nil {
+			return AIActionResult{}, siteErr
+		}
+		prompt := strings.TrimSpace(site.ContentAIPrompt)
+		if prompt == "" {
+			return AIActionResult{}, errors.New("site content AI prompt is not configured")
+		}
+		if article.AIContent != "" && strings.TrimSpace(article.AIContentPrompt) == prompt {
+			if onMeta != nil {
+				if err := onMeta(displayTitle, "AI"); err != nil {
+					return AIActionResult{}, err
+				}
+			}
+			if onDelta != nil {
+				if err := onDelta(article.AIContent); err != nil {
+					return AIActionResult{}, err
+				}
+			}
+			return AIActionResult{
+				Title:       displayTitle,
+				ContentText: article.AIContent,
+				Label:       "AI",
+			}, nil
+		}
+		label = "AI"
+		instruction = prompt
+		cacheSitePrompt = prompt
 	case "translate":
 		label = "AI"
 		instruction = fmt.Sprintf("Translate the following article faithfully into %s. Preserve paragraph breaks and keep it natural and clear.", langName)
@@ -673,16 +841,31 @@ func (s *Service) RunArticleAI(ctx context.Context, articleID int64, action stri
 		return AIActionResult{}, fmt.Errorf("unsupported AI action %q", action)
 	}
 
+	if onMeta != nil {
+		if err := onMeta(displayTitle, label); err != nil {
+			return AIActionResult{}, err
+		}
+	}
+
 	userPrompt := fmt.Sprintf("Instruction: %s\n\nTitle: %s\n\nArticle:\n%s",
 		instruction, article.Title, truncateRunes(sourceText, 10000))
 
-	out, err := s.aiClient.ChatComplete(ctx, toAIClientConfig(aiCfg), sysPrompt, userPrompt)
+	var out string
+	if stream {
+		out, err = s.aiClient.ChatCompleteStream(ctx, toAIClientConfig(aiCfg), sysPrompt, userPrompt, onDelta)
+	} else {
+		out, err = s.aiClient.ChatComplete(ctx, toAIClientConfig(aiCfg), sysPrompt, userPrompt)
+	}
 	if err != nil {
 		return AIActionResult{}, err
 	}
+	cleaned := strings.TrimSpace(out)
+	if cacheSitePrompt != "" && cleaned != "" {
+		_ = s.store.UpdateArticleAIContent(article.ID, cleaned, cacheSitePrompt)
+	}
 	return AIActionResult{
-		Title:       article.Title,
-		ContentText: strings.TrimSpace(out),
+		Title:       displayTitle,
+		ContentText: cleaned,
 		Label:       label,
 	}, nil
 }

@@ -28,6 +28,7 @@ let aiBusy = false;
 let aiDotStep = 1;
 let aiAnimTimer: ReturnType<typeof setInterval> | undefined;
 let aiNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+let aiStreamSyncTimer: ReturnType<typeof setTimeout> | undefined;
 let aiAbortController: AbortController | null = null;
 let aiGeneration = 0;
 let glassesStatus: GlassesStatusKey = 'glassesWaiting';
@@ -250,6 +251,10 @@ function stopAIAnimation() {
     nativeTimers.clearInterval(aiAnimTimer);
     aiAnimTimer = undefined;
   }
+  if (aiStreamSyncTimer) {
+    nativeTimers.clearTimeout(aiStreamSyncTimer);
+    aiStreamSyncTimer = undefined;
+  }
   aiBusy = false;
 }
 
@@ -342,12 +347,60 @@ async function runAIAction(action: string, forceForeground = false) {
   syncGlasses(forceForeground);
   syncStatusAndPreview();
 
+  let streamTitle = nav.currentArticle.aiTitle?.trim() || nav.currentArticle.title;
+  let streamLabel = 'AI';
+  let streamStarted = false;
+  let lastStreamFlushAt = 0;
+
+  const flushStreamToDisplay = () => {
+    if (gen !== aiGeneration) return;
+    lastStreamFlushAt = Date.now();
+    syncGlasses(false);
+    syncStatusAndPreview();
+  };
+
   try {
-    const res = await api.runArticleAI(articleId, action, settings.language, controller.signal);
+    const res = await api.runArticleAIStream(
+      articleId,
+      action,
+      settings.language,
+      {
+        onMeta: (meta) => {
+          if (gen !== aiGeneration) return;
+          if (meta.title) streamTitle = meta.title;
+          if (meta.label) streamLabel = meta.label;
+        },
+        onDelta: (_delta, accumulated) => {
+          if (gen !== aiGeneration) return;
+          const isFirst = !streamStarted;
+          streamStarted = true;
+          nav.applyAIResult(streamLabel, streamTitle, accumulated, !isFirst);
+
+          const elapsed = Date.now() - lastStreamFlushAt;
+          if (isFirst || elapsed >= 450) {
+            if (aiStreamSyncTimer) {
+              nativeTimers.clearTimeout(aiStreamSyncTimer);
+              aiStreamSyncTimer = undefined;
+            }
+            flushStreamToDisplay();
+          } else if (!aiStreamSyncTimer) {
+            aiStreamSyncTimer = nativeTimers.setTimeout(() => {
+              aiStreamSyncTimer = undefined;
+              flushStreamToDisplay();
+            }, 450 - elapsed);
+          }
+        },
+      },
+      controller.signal,
+    );
     if (gen !== aiGeneration) return;
     stopAIAnimation();
     aiAbortController = null;
-    nav.applyAIResult(res.label || 'AI', res.title, res.contentText);
+    if (action === 'site_content') {
+      const summary = nav.articles.find((a) => a.id === articleId);
+      if (summary) summary.hasAiContent = true;
+    }
+    nav.applyAIResult(res.label || streamLabel, res.title || streamTitle, res.contentText, streamStarted);
     syncGlasses(forceForeground);
     syncStatusAndPreview();
   } catch (err) {
@@ -366,16 +419,13 @@ async function runAIAction(action: string, forceForeground = false) {
 }
 
 function handleBackOrExit(forceForeground = false): boolean {
-  if (aiBusy) {
-    cancelAIRequest(true, forceForeground);
-    return true;
-  }
   stopAutoScroll();
+  cancelAIRequest(false);
   cancelNavRequest();
   nav.loading = false;
   nav.refreshing = false;
   nav.message = '';
-  const wasReader = nav.screen === 'reader' && !nav.aiViewActive;
+  const wasReader = nav.screen === 'reader';
   const wentBack = nav.goBack();
   if (wentBack) {
     if (wasReader && nav.screen !== 'reader') cancelArticlePhoto(true);
@@ -594,9 +644,14 @@ async function openArticle(articleId: number, resumeAutoScroll = false, forceFor
     nav.openArticle(detail, settings.imageMode === 'cover');
     void api.markRead(articleId).catch(() => {});
     const summary = nav.articles.find((a) => a.id === articleId);
-    if (summary) summary.isRead = true;
+    if (summary) {
+      summary.isRead = true;
+      if (detail.aiContent?.trim()) summary.hasAiContent = true;
+    }
     void loadArticlePhoto(detail.id, detail.imageUrl);
-    if (resumeAutoScroll) {
+    if (detail.aiContentPending) {
+      void runAIAction('site_content', forceForeground);
+    } else if (resumeAutoScroll) {
       startAutoScroll();
     }
   } catch (err) {
@@ -760,7 +815,7 @@ function buildFrame(): GlassesFrame {
       headerLeft,
       time,
       battery,
-      listKey: `articles:${nav.selectedSite?.id}:${nav.articleOffset}:${nav.articles.map((a) => `${a.id}:${a.isRead ? 1 : 0}:${a.aiTitle || ''}`).join(',')}${stateTag}`,
+      listKey: `articles:${nav.selectedSite?.id}:${nav.articleOffset}:${nav.articles.map((a) => `${a.id}:${a.isRead ? 1 : 0}:${a.hasAiContent ? 1 : 0}:${a.aiTitle || ''}`).join(',')}${stateTag}`,
       listItems: listEntries.map((e) => e.label),
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,

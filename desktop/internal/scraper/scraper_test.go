@@ -259,3 +259,84 @@ func TestConcurrentRefreshSiteDeduplication(t *testing.T) {
 		t.Fatalf("expected singleflight dedup to hit upstream once, got %d hits", got)
 	}
 }
+
+func TestIdleModePausesAndResumesAutoRefresh(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	_, _ = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		AllowPrivateNetwork: true,
+		IdlePauseMinutes:    10,
+	})
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+		_, _ = w.Write([]byte(`<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><item><title>Post 1</title><link>/p1</link></item></channel></rss>`))
+	}))
+	defer srv.Close()
+
+	_, err = st.CreateSite(store.Site{
+		Name:               "Feed",
+		URL:                srv.URL,
+		Kind:               store.SiteKindRSS,
+		RefreshIntervalMin: 1,
+		Enabled:            true,
+	})
+	if err != nil {
+		t.Fatalf("create site: %v", err)
+	}
+
+	svc := NewService(st)
+	baseTime := time.Date(2026, 12, 3, 1, 0, 0, 0, time.UTC)
+	curTime := baseTime
+	svc.nowFn = func() time.Time { return curTime }
+
+	// 1. Initially idle -> refreshDueSites does not hit upstream
+	if !svc.IsIdle() {
+		t.Fatalf("expected service to start idle before any plugin request")
+	}
+	svc.refreshDueSites()
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 upstream hits while idle, got %d", hits.Load())
+	}
+
+	// 2. Plugin connects -> wakes up and refreshes due site
+	if woke := svc.TouchClientActivity(); !woke {
+		t.Fatalf("expected TouchClientActivity to report wake-up from idle")
+	}
+	if svc.IsIdle() {
+		t.Fatalf("expected service to be active after plugin activity")
+	}
+	svc.refreshDueSites()
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 upstream hit while active, got %d", hits.Load())
+	}
+
+	// 3. After IdlePauseMinutes elapses -> automatically returns to idle
+	curTime = baseTime.Add(11 * time.Minute)
+	if !svc.IsIdle() {
+		t.Fatalf("expected service to return to idle after 11 minutes")
+	}
+	svc.refreshDueSites()
+	if hits.Load() != 1 {
+		t.Fatalf("expected no additional hits after returning to idle, got %d", hits.Load())
+	}
+
+	// 4. IdlePauseMinutes == 0 disables idle pause (always active)
+	_, _ = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		AllowPrivateNetwork: true,
+		IdlePauseMinutes:    0,
+	})
+	if svc.IsIdle() {
+		t.Fatalf("expected IsIdle=false when IdlePauseMinutes is 0")
+	}
+}

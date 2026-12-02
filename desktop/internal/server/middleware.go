@@ -48,6 +48,12 @@ func (s *GatewayServer) withCORSAndAuth(next http.Handler) http.Handler {
 			}
 		}
 
+		if s.scraper != nil {
+			if wokeUp := s.scraper.TouchClientActivity(); wokeUp {
+				go s.scraper.TriggerDueRefreshIfActive()
+			}
+		}
+
 		s.emitLog(r.Method + " " + r.URL.Path)
 		next.ServeHTTP(w, r)
 	})

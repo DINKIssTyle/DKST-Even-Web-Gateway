@@ -267,6 +267,10 @@
         Chrome Executable Path (optional, for Headless Chrome mode)
         <input id="cfg-chrome" type="text" placeholder="Auto-detect system Chrome" />
       </label>
+      <label>
+        Auto-Refresh Idle Pause (min, 0 = always refresh)
+        <input id="cfg-idle-min" type="number" min="0" max="1440" value="10" />
+      </label>
       <label class="checkbox">
         <input id="cfg-allow-private" type="checkbox" />
         Allow scraping local/private network URLs (intranet)

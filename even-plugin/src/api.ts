@@ -22,6 +22,7 @@ export interface GatewayArticleSummary {
   summary: string;
   hasImage: boolean;
   hasContent: boolean;
+  hasAiContent?: boolean;
   isRead: boolean;
 }
 
@@ -37,6 +38,7 @@ export interface GatewayArticleDetail {
   summary: string;
   contentText: string;
   aiContent?: string;
+  aiContentPending?: boolean;
   imageUrl: string;
   isRead: boolean;
 }
@@ -57,6 +59,11 @@ export interface AIArticleResult {
   title: string;
   contentText: string;
   label: string;
+}
+
+export interface AIStreamCallbacks {
+  onMeta?: (meta: { title: string; label: string }) => void;
+  onDelta?: (delta: string, accumulated: string) => void;
 }
 
 export interface HealthResponse {
@@ -179,6 +186,136 @@ export class GatewayClient {
       60000,
       { action, lang },
     );
+  }
+
+  async runArticleAIStream(
+    articleId: number,
+    action: string,
+    lang: string,
+    callbacks: AIStreamCallbacks,
+    signal?: AbortSignal,
+    idleTimeoutMs = 45000,
+  ): Promise<AIArticleResult> {
+    const controller = new AbortController();
+    let timedOut = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, idleTimeoutMs);
+    };
+    const onExternalAbort = () => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    resetIdleTimer();
+
+    try {
+      const headers: Record<string, string> = {
+        ...this.headers(),
+        Accept: 'text/event-stream, application/json',
+        'Content-Type': 'application/json',
+      };
+      const res = await fetch(`${this.baseUrl()}/api/articles/${articleId}/ai`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action, lang, stream: true }),
+        signal: controller.signal,
+      });
+
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok) {
+        const text = await res.text();
+        let msg = `HTTP ${res.status}`;
+        try {
+          const parsed = JSON.parse(text) as { error?: string };
+          if (parsed?.error) msg = parsed.error;
+        } catch {
+          if (text.trim()) msg = text.trim();
+        }
+        throw new Error(msg);
+      }
+
+      // Fallback when gateway returns plain JSON (e.g. older server or mock)
+      if (!ct.includes('text/event-stream') || !res.body) {
+        const data = (await res.json()) as AIArticleResult;
+        callbacks.onMeta?.({ title: data.title, label: data.label || 'AI' });
+        if (data.contentText) callbacks.onDelta?.(data.contentText, data.contentText);
+        return data;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let metaTitle = '';
+      let metaLabel = 'AI';
+      let finalResult: AIArticleResult | null = null;
+
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith('data:')) return;
+        const jsonText = line.slice(5).trim();
+        if (!jsonText || jsonText === '[DONE]') return;
+        let ev: { type?: string; title?: string; label?: string; text?: string; contentText?: string; error?: string };
+        try {
+          ev = JSON.parse(jsonText);
+        } catch {
+          return;
+        }
+        if (ev.type === 'meta') {
+          metaTitle = ev.title || metaTitle;
+          metaLabel = ev.label || metaLabel;
+          callbacks.onMeta?.({ title: metaTitle, label: metaLabel });
+        } else if (ev.type === 'delta' && ev.text) {
+          accumulated += ev.text;
+          callbacks.onDelta?.(ev.text, accumulated);
+        } else if (ev.type === 'done') {
+          finalResult = {
+            title: ev.title || metaTitle,
+            contentText: ev.contentText ?? accumulated,
+            label: ev.label || metaLabel,
+          };
+        } else if (ev.type === 'error') {
+          throw new Error(ev.error || 'AI streaming failed');
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        resetIdleTimer();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          processLine(line);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const line of buffer.split(/\r?\n/)) {
+          processLine(line);
+        }
+      }
+
+      if (finalResult) return finalResult;
+      if (accumulated.trim()) {
+        return { title: metaTitle, contentText: accumulated.trim(), label: metaLabel };
+      }
+      throw new Error('AI returned empty stream');
+    } catch (err) {
+      if (timedOut) {
+        throw new Error(`AI stream timeout (${Math.round(idleTimeoutMs / 1000)}s)`);
+      }
+      throw err;
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
   async fetchImageBlob(imageUrl: string, signal?: AbortSignal): Promise<Blob> {

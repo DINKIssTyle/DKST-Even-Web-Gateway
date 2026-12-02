@@ -523,4 +523,44 @@ func TestGatewayAIEndpointsAndCancellation(t *testing.T) {
 	if !upstreamCancelled.Load() {
 		t.Fatalf("expected upstream mock AI request context to be cancelled")
 	}
+
+	// 5. Site-wide content AI prompt: GET /api/articles/{id} returns immediately with aiContentPending=true,
+	//    then POST /api/articles/{id}/ai action=site_content processes & caches it.
+	if _, err := st.UpdateSiteAIPrompts(site.ID, "", "한국어로 요약"); err != nil {
+		t.Fatalf("update site ai prompts: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/articles/"+strconv.FormatInt(firstID, 10), nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"aiContentPending":true`) {
+		t.Fatalf("expected aiContentPending:true without blocking, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	reqSiteAI := httptest.NewRequest(http.MethodPost, "/api/articles/"+strconv.FormatInt(firstID, 10)+"/ai", strings.NewReader(`{"action":"site_content","lang":"ko"}`))
+	reqSiteAI.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqSiteAI)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "번역된 본문입니다.") {
+		t.Fatalf("expected site_content AI result, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Subsequent GET /api/articles/{id} now returns cached aiContent with aiContentPending omitted/false
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/articles/"+strconv.FormatInt(firstID, 10), nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"aiContentPending":true`) || !strings.Contains(rec.Body.String(), `"aiContent":"번역된 본문입니다."`) {
+		t.Fatalf("expected cached aiContent without pending flag, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. SSE streaming mode returns text/event-stream with meta, delta, and done events
+	reqStream := httptest.NewRequest(http.MethodPost, "/api/articles/"+strconv.FormatInt(firstID, 10)+"/ai", strings.NewReader(`{"action":"translate","lang":"ko","stream":true}`))
+	reqStream.Header.Set("Content-Type", "application/json")
+	reqStream.Header.Set("Accept", "text/event-stream")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqStream)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("expected text/event-stream 200, got %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	bodyStr := rec.Body.String()
+	if !strings.Contains(bodyStr, `"type":"meta"`) || !strings.Contains(bodyStr, `"type":"delta"`) || !strings.Contains(bodyStr, `"type":"done"`) {
+		t.Fatalf("expected meta/delta/done SSE frames, got %s", bodyStr)
+	}
 }

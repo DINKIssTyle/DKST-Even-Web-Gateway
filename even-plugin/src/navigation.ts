@@ -88,8 +88,9 @@ export class NavigationState {
     return true;
   }
 
-  applyAIResult(label: string, title: string, contentText: string) {
+  applyAIResult(label: string, title: string, contentText: string, preserveOffset = false) {
     if (!this.currentArticle) return;
+    const wasAIView = this.aiViewActive;
     if (!this.originalArticle) {
       this.originalArticle = { ...this.currentArticle };
     }
@@ -104,7 +105,11 @@ export class NavigationState {
       aiContent: undefined,
     };
     this.bodyLines = wrapLines(contentText || title || ' ');
-    this.lineOffset = 0;
+    if (preserveOffset && wasAIView) {
+      this.lineOffset = Math.max(0, Math.min(this.lineOffset, Math.max(0, this.bodyLines.length - 1)));
+    } else {
+      this.lineOffset = 0;
+    }
     this.autoScrolling = false;
     this.message = '';
     this.screen = 'reader';
@@ -166,9 +171,9 @@ export class NavigationState {
         this.screen = 'sites';
         return true;
       }
-      if (this.aiViewActive && this.restoreOriginalArticle()) {
-        return true;
-      }
+      this.aiViewActive = false;
+      this.aiViewLabel = '';
+      this.originalArticle = undefined;
       if (this.currentArticle) {
         const idx = this.articles.findIndex((a) => a.id === this.currentArticle?.id);
         if (idx >= 0) {
@@ -277,7 +282,11 @@ export class NavigationState {
 
   buildArticleListEntries(prevLabel: string, nextLabel: string, emptyLabel: string): ListEntry[] {
     return paginateFromOffset(
-      this.articles.map((a) => `${a.isRead ? '* ' : ''}${a.aiTitle?.trim() || a.title}`),
+      this.articles.map((a) => {
+        const readPrefix = a.isRead ? '* ' : '';
+        const aiPrefix = a.aiTitle?.trim() || a.hasAiContent ? '[AI] ' : '';
+        return `${readPrefix}${aiPrefix}${a.aiTitle?.trim() || a.title}`;
+      }),
       this.articleOffset,
       prevLabel,
       nextLabel,

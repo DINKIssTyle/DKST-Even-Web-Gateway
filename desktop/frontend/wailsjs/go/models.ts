@@ -88,6 +88,8 @@ export namespace server {
 	
 	export class ServerStatus {
 	    running: boolean;
+	    idle: boolean;
+	    lastClientAt?: string;
 	    host: string;
 	    port: number;
 	    localUrl: string;
@@ -103,6 +105,8 @@ export namespace server {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.running = source["running"];
+	        this.idle = source["idle"];
+	        this.lastClientAt = source["lastClientAt"];
 	        this.host = source["host"];
 	        this.port = source["port"];
 	        this.localUrl = source["localUrl"];
@@ -183,6 +187,7 @@ export namespace store {
 	    summary: string;
 	    contentText: string;
 	    aiContent?: string;
+	    aiContentPending?: boolean;
 	    imageUrl: string;
 	    isRead: boolean;
 	    fetchedAt: string;
@@ -205,6 +210,7 @@ export namespace store {
 	        this.summary = source["summary"];
 	        this.contentText = source["contentText"];
 	        this.aiContent = source["aiContent"];
+	        this.aiContentPending = source["aiContentPending"];
 	        this.imageUrl = source["imageUrl"];
 	        this.isRead = source["isRead"];
 	        this.fetchedAt = source["fetchedAt"];
@@ -221,6 +227,7 @@ export namespace store {
 	    summary: string;
 	    hasImage: boolean;
 	    hasContent: boolean;
+	    hasAiContent?: boolean;
 	    isRead: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -239,6 +246,7 @@ export namespace store {
 	        this.summary = source["summary"];
 	        this.hasImage = source["hasImage"];
 	        this.hasContent = source["hasContent"];
+	        this.hasAiContent = source["hasAiContent"];
 	        this.isRead = source["isRead"];
 	    }
 	}
@@ -250,6 +258,7 @@ export namespace store {
 	    chromePath: string;
 	    autoStartServer: boolean;
 	    launchAtLogin: boolean;
+	    idlePauseMinutes: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new ServerConfig(source);
@@ -264,6 +273,7 @@ export namespace store {
 	        this.chromePath = source["chromePath"];
 	        this.autoStartServer = source["autoStartServer"];
 	        this.launchAtLogin = source["launchAtLogin"];
+	        this.idlePauseMinutes = source["idlePauseMinutes"];
 	    }
 	}
 	export class Site {

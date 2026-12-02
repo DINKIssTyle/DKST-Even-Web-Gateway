@@ -81,6 +81,9 @@ func (a *App) startup(ctx context.Context) {
 	a.store = st
 	a.scraper = scraper.NewService(st)
 	a.gateway = server.NewGatewayServer(st, a.scraper, a.appendLog)
+	a.gateway.SetOnStatusChange(func(st server.ServerStatus) {
+		a.notifyServerState(st)
+	})
 
 	if cfg, err := st.GetServerConfig(); err == nil && cfg.AutoStartServer {
 		if _, err := a.gateway.Start(); err != nil {

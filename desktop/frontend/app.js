@@ -63,8 +63,16 @@ document.querySelectorAll('.tab').forEach((btn) => {
 function renderStatus(st) {
   statusState = st || {};
   const badge = $('server-badge');
-  badge.textContent = st.running ? 'RUNNING' : 'STOPPED';
-  badge.className = `badge ${st.running ? 'on' : 'off'}`;
+  if (st.running && st.idle) {
+    badge.textContent = 'RUNNING (IDLE)';
+    badge.className = 'badge idle';
+  } else if (st.running) {
+    badge.textContent = 'RUNNING';
+    badge.className = 'badge on';
+  } else {
+    badge.textContent = 'STOPPED';
+    badge.className = 'badge off';
+  }
   $('btn-toggle-server').textContent = st.running ? 'Stop Server' : 'Start Server';
   $('btn-toggle-tunnel').textContent = st.tunnelRunning ? 'Stop Tunnel' : 'Start Quick Tunnel';
   $('btn-toggle-tunnel').disabled = !st.running && !st.tunnelRunning;
@@ -304,7 +312,7 @@ function renderArticles(articles) {
   }
   list.innerHTML = articles.map((a) => `
     <button type="button" class="list-item" data-aid="${a.id}">
-      <div class="title">${a.isRead ? '✓ ' : ''}${a.aiTitle ? '<span class="ai-badge">AI</span>' : ''}${escapeHtml(a.aiTitle || a.title)}</div>
+      <div class="title">${a.isRead ? '✓ ' : ''}${a.aiTitle || a.hasAiContent ? '<span class="ai-badge">AI</span>' : ''}${escapeHtml(a.aiTitle || a.title)}</div>
       <div class="meta"><span>${escapeHtml(a.publishedAt || '')}</span><span>${a.hasImage ? 'IMG' : ''}</span></div>
     </button>
   `).join('');
@@ -692,6 +700,7 @@ $('btn-open-settings').addEventListener('click', async () => {
     $('cfg-port').value = cfg.port || 4174;
     $('cfg-token').value = cfg.apiToken || '';
     $('cfg-chrome').value = cfg.chromePath || '';
+    $('cfg-idle-min').value = typeof cfg.idlePauseMinutes === 'number' ? cfg.idlePauseMinutes : 10;
     $('cfg-allow-private').checked = !!cfg.allowPrivateNetwork;
     $('cfg-autostart').checked = !!cfg.autoStartServer;
     $('cfg-launch-login').checked = !!cfg.launchAtLogin;
@@ -727,6 +736,7 @@ $('settings-form').addEventListener('submit', async (e) => {
     port: Number($('cfg-port').value || 4174),
     apiToken: $('cfg-token').value.trim(),
     chromePath: $('cfg-chrome').value.trim(),
+    idlePauseMinutes: Math.max(0, Number($('cfg-idle-min').value || 0)),
     allowPrivateNetwork: $('cfg-allow-private').checked,
     autoStartServer: $('cfg-autostart').checked,
     launchAtLogin: $('cfg-launch-login').checked,

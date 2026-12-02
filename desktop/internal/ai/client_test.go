@@ -61,3 +61,37 @@ func TestClientModelsAndChatComplete(t *testing.T) {
 		t.Fatalf("unexpected completion: %q (err=%v)", out, err)
 	}
 }
+
+func TestClientChatCompleteStreamAndThinkFilter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunks := []string{
+			`{"choices":[{"delta":{"content":"<th"}}]}`,
+			`{"choices":[{"delta":{"content":"ink>internal reasoning</thi"}}]}`,
+			`{"choices":[{"delta":{"content":"nk>\n첫 번째 문장입니다. "}}]}`,
+			`{"choices":[{"delta":{"content":"두 번째 문장입니다."}}]}`,
+		}
+		for _, c := range chunks {
+			_, _ = w.Write([]byte("data: " + c + "\n\n"))
+		}
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	client := NewClient()
+	cfg := Config{Endpoint: srv.URL, Model: "test-stream-model"}
+	var deltas []string
+	full, err := client.ChatCompleteStream(context.Background(), cfg, "sys", "user", func(d string) error {
+		deltas = append(deltas, d)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ChatCompleteStream failed: %v", err)
+	}
+	if full != "첫 번째 문장입니다. 두 번째 문장입니다." {
+		t.Fatalf("unexpected streamed text: %q", full)
+	}
+	if len(deltas) < 2 {
+		t.Fatalf("expected incremental deltas, got %v", deltas)
+	}
+}
