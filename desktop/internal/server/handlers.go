@@ -34,7 +34,7 @@ func (s *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
-		"name":      "DKST-Even-Web-Gateway",
+		"name":      "DKST Even Web Gateway",
 		"version":   GatewayVersion,
 		"siteCount": len(sites),
 	})

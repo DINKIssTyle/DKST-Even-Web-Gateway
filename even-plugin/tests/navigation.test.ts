@@ -105,3 +105,18 @@ test('goBack from reader restores article list starting at the last-read article
   nav.prevArticlePage();
   assert.equal(nav.articleOffset, 0);
 });
+
+test('help menu entry appears at bottom of sites list and double-tap returns to sites', () => {
+  const nav = new NavigationState();
+  const entries = nav.buildSiteListEntries('< Prev', 'Next >', 'No sites', '[? Help]');
+  assert.equal(entries[entries.length - 1].kind, 'help');
+  assert.equal(entries[entries.length - 1].label, '[? Help]');
+
+  nav.openHelp('DKST Even Web Gateway Help', 'Install desktop gateway app and connect.');
+  assert.equal(nav.screen, 'reader');
+  assert.equal(nav.helpMode, true);
+  assert.equal(nav.adjacentArticle(1), undefined);
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'sites');
+  assert.equal(nav.helpMode, false);
+});

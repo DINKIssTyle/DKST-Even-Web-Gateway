@@ -1,0 +1,15 @@
+{
+  "fixed": {
+    "file_version": "0.1.0.0"
+  },
+  "info": {
+    "0000": {
+      "ProductVersion": "0.1.0",
+      "CompanyName": "DINKI'ssTyle",
+      "FileDescription": "Desktop Web Gateway for Even Realities Glasses",
+      "LegalCopyright": "Copyright (C) 2026 DINKI'ssTyle. All rights reserved.",
+      "ProductName": "DKST Even Web Gateway",
+      "Comments": "Desktop Web Gateway for Even Realities Glasses"
+    }
+  }
+}

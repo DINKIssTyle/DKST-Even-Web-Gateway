@@ -9,28 +9,34 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"dkst-even-web-gateway/internal/autostart"
 	"dkst-even-web-gateway/internal/scraper"
 	"dkst-even-web-gateway/internal/server"
 	"dkst-even-web-gateway/internal/store"
+	"dkst-even-web-gateway/internal/tray"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type App struct {
-	ctx     context.Context
-	store   *store.Store
-	scraper *scraper.Service
-	gateway *server.GatewayServer
+	ctx      context.Context
+	store    *store.Store
+	scraper  *scraper.Service
+	gateway  *server.GatewayServer
+	trayIcon []byte
+	quitting atomic.Bool
 
 	logMu sync.Mutex
 	logs  []string
 }
 
-func NewApp() *App {
+func NewApp(trayIcon []byte) *App {
 	return &App{
-		logs: make([]string, 0, 200),
+		trayIcon: trayIcon,
+		logs:     make([]string, 0, 200),
 	}
 }
 
@@ -51,7 +57,17 @@ func defaultDBPath() string {
 	if err != nil || dir == "" {
 		return filepath.Join("data", "gateway.db")
 	}
-	return filepath.Join(dir, "DKST-Even-Web-Gateway", "gateway.db")
+	target := filepath.Join(dir, "DKST Even Web Gateway", "gateway.db")
+	legacy := filepath.Join(dir, "DKST-Even-Web-Gateway", "gateway.db")
+	// Preserve previously registered sites if migrating from legacy hyphenated directory.
+	if _, err := os.Stat(target); os.IsNotExist(err) {
+		if data, readErr := os.ReadFile(legacy); readErr == nil {
+			if mkErr := os.MkdirAll(filepath.Dir(target), 0o755); mkErr == nil {
+				_ = os.WriteFile(target, data, 0o644)
+			}
+		}
+	}
+	return target
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -70,14 +86,74 @@ func (a *App) startup(ctx context.Context) {
 			a.appendLog("Auto-start failed: " + err.Error())
 		}
 	}
+
+	tray.Init(tray.Callbacks{
+		OnShowWindow:    a.ShowMainWindow,
+		OnToggleServer:  a.ToggleServerFromTray,
+		OnQuit:          a.Quit,
+		IsServerRunning: a.IsServerRunning,
+	}, a.trayIcon)
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	tray.Quit()
 	if a.gateway != nil {
 		_, _ = a.gateway.Stop()
 	}
 	if a.store != nil {
 		_ = a.store.Close()
+	}
+}
+
+func (a *App) IsQuitting() bool {
+	return a.quitting.Load()
+}
+
+func (a *App) IsServerRunning() bool {
+	return a.gateway != nil && a.gateway.Status().Running
+}
+
+func (a *App) ShowMainWindow() {
+	if a.ctx == nil {
+		return
+	}
+	tray.SetDockIconVisible(true)
+	runtime.WindowUnminimise(a.ctx)
+	runtime.WindowShow(a.ctx)
+	tray.ActivateApp()
+}
+
+func (a *App) HideToTray() {
+	if a.ctx == nil {
+		return
+	}
+	runtime.WindowHide(a.ctx)
+	tray.SetDockIconVisible(false)
+}
+
+func (a *App) Quit() {
+	a.quitting.Store(true)
+	tray.Quit()
+	if a.ctx != nil {
+		runtime.Quit(a.ctx)
+	}
+}
+
+func (a *App) ToggleServerFromTray() {
+	if a.gateway == nil {
+		return
+	}
+	if a.gateway.Status().Running {
+		_, _ = a.StopServer()
+	} else {
+		_, _ = a.StartServer()
+	}
+}
+
+func (a *App) notifyServerState(st server.ServerStatus) {
+	tray.UpdateServerState(st.Running)
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "gateway:status", st)
 	}
 }
 
@@ -94,14 +170,18 @@ func (a *App) StartServer() (server.ServerStatus, error) {
 	if a.gateway == nil {
 		return server.ServerStatus{}, errAppNotReady
 	}
-	return a.gateway.Start()
+	st, err := a.gateway.Start()
+	a.notifyServerState(st)
+	return st, err
 }
 
 func (a *App) StopServer() (server.ServerStatus, error) {
 	if a.gateway == nil {
 		return server.ServerStatus{}, errAppNotReady
 	}
-	return a.gateway.Stop()
+	st, err := a.gateway.Stop()
+	a.notifyServerState(st)
+	return st, err
 }
 
 func (a *App) StartTunnel() (server.ServerStatus, error) {
@@ -122,26 +202,37 @@ func (a *App) GetServerConfig() (store.ServerConfig, error) {
 	if a.store == nil {
 		return store.DefaultServerConfig(), errAppNotReady
 	}
-	return a.store.GetServerConfig()
+	cfg, err := a.store.GetServerConfig()
+	if err != nil {
+		return cfg, err
+	}
+	cfg.LaunchAtLogin = autostart.IsEnabled()
+	return cfg, nil
 }
 
 func (a *App) SaveServerConfig(cfg store.ServerConfig) (store.ServerConfig, error) {
 	if a.store == nil {
 		return cfg, errAppNotReady
 	}
+	if err := autostart.SetEnabled(cfg.LaunchAtLogin); err != nil {
+		a.appendLog("Launch-at-login update failed: " + err.Error())
+		return cfg, fmt.Errorf("failed to update system startup setting: %w", err)
+	}
 	saved, err := a.store.SaveServerConfig(cfg)
 	if err != nil {
 		return saved, err
 	}
+	saved.LaunchAtLogin = autostart.IsEnabled()
 	a.appendLog("Server config saved")
 	if a.gateway != nil {
-		_, restarted, restartErr := a.gateway.RestartIfEndpointChanged()
+		st, restarted, restartErr := a.gateway.RestartIfEndpointChanged()
 		if restartErr != nil {
 			a.appendLog("Server restart failed: " + restartErr.Error())
 			return saved, fmt.Errorf("config saved, but server restart failed: %w", restartErr)
 		}
 		if restarted {
 			a.appendLog(fmt.Sprintf("Gateway server restarted on %s:%d", saved.Host, saved.Port))
+			a.notifyServerState(st)
 		}
 	}
 	return saved, nil

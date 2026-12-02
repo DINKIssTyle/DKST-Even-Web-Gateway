@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   serverUrl: 'http://127.0.0.1:4174',
   apiToken: '',
   language: 'ko',
-  visibleLines: 4,
+  visibleLines: 8,
   scrollUnit: 'page',
   tapAction: 'autoScroll',
   autoScrollSeconds: 4,
@@ -46,7 +46,7 @@ export function normalizeServerUrl(raw: string): string {
 export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Settings {
   const s = raw ?? {};
   const lang: Language = s.language === 'en' || s.language === 'ja' || s.language === 'zh' ? s.language : 'ko';
-  const visibleLines = Math.max(1, Math.min(5, Math.round(Number(s.visibleLines ?? DEFAULT_SETTINGS.visibleLines)) || 4));
+  const visibleLines = Math.max(1, Math.min(8, Math.round(Number(s.visibleLines ?? DEFAULT_SETTINGS.visibleLines)) || 8));
   const autoScrollSeconds = Math.max(1, Math.min(15, Math.round(Number(s.autoScrollSeconds ?? DEFAULT_SETTINGS.autoScrollSeconds)) || 4));
   return {
     serverUrl: typeof s.serverUrl === 'string' ? normalizeServerUrl(s.serverUrl) : DEFAULT_SETTINGS.serverUrl,

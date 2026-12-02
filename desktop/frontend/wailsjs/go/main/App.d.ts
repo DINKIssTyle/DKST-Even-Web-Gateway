@@ -18,17 +18,27 @@ export function GetServerConfig():Promise<store.ServerConfig>;
 
 export function GetServerStatus():Promise<server.ServerStatus>;
 
+export function HideToTray():Promise<void>;
+
+export function IsQuitting():Promise<boolean>;
+
+export function IsServerRunning():Promise<boolean>;
+
 export function ListArticles(arg1:number):Promise<Array<store.ArticleSummary>>;
 
 export function ListSites():Promise<Array<store.Site>>;
 
 export function MoveSite(arg1:number,arg2:string):Promise<Array<store.Site>>;
 
+export function Quit():Promise<void>;
+
 export function RefreshAllSites():Promise<scraper.RefreshAllResult>;
 
 export function RefreshSite(arg1:number):Promise<store.Site>;
 
 export function SaveServerConfig(arg1:store.ServerConfig):Promise<store.ServerConfig>;
+
+export function ShowMainWindow():Promise<void>;
 
 export function StartServer():Promise<server.ServerStatus>;
 
@@ -39,5 +49,7 @@ export function StopServer():Promise<server.ServerStatus>;
 export function StopTunnel():Promise<server.ServerStatus>;
 
 export function TestSite(arg1:store.Site):Promise<scraper.TestSiteResult>;
+
+export function ToggleServerFromTray():Promise<void>;
 
 export function UpdateSite(arg1:store.Site):Promise<store.Site>;

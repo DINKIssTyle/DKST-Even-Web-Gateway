@@ -30,6 +30,18 @@ export function GetServerStatus() {
   return window['go']['main']['App']['GetServerStatus']();
 }
 
+export function HideToTray() {
+  return window['go']['main']['App']['HideToTray']();
+}
+
+export function IsQuitting() {
+  return window['go']['main']['App']['IsQuitting']();
+}
+
+export function IsServerRunning() {
+  return window['go']['main']['App']['IsServerRunning']();
+}
+
 export function ListArticles(arg1) {
   return window['go']['main']['App']['ListArticles'](arg1);
 }
@@ -42,6 +54,10 @@ export function MoveSite(arg1, arg2) {
   return window['go']['main']['App']['MoveSite'](arg1, arg2);
 }
 
+export function Quit() {
+  return window['go']['main']['App']['Quit']();
+}
+
 export function RefreshAllSites() {
   return window['go']['main']['App']['RefreshAllSites']();
 }
@@ -52,6 +68,10 @@ export function RefreshSite(arg1) {
 
 export function SaveServerConfig(arg1) {
   return window['go']['main']['App']['SaveServerConfig'](arg1);
+}
+
+export function ShowMainWindow() {
+  return window['go']['main']['App']['ShowMainWindow']();
 }
 
 export function StartServer() {
@@ -72,6 +92,10 @@ export function StopTunnel() {
 
 export function TestSite(arg1) {
   return window['go']['main']['App']['TestSite'](arg1);
+}
+
+export function ToggleServerFromTray() {
+  return window['go']['main']['App']['ToggleServerFromTray']();
 }
 
 export function UpdateSite(arg1) {

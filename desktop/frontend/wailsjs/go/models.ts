@@ -165,6 +165,7 @@ export namespace store {
 	    allowPrivateNetwork: boolean;
 	    chromePath: string;
 	    autoStartServer: boolean;
+	    launchAtLogin: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ServerConfig(source);
@@ -178,6 +179,7 @@ export namespace store {
 	        this.allowPrivateNetwork = source["allowPrivateNetwork"];
 	        this.chromePath = source["chromePath"];
 	        this.autoStartServer = source["autoStartServer"];
+	        this.launchAtLogin = source["launchAtLogin"];
 	    }
 	}
 	export class Site {

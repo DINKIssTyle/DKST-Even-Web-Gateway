@@ -2,7 +2,7 @@ import type { Language } from './settings.ts';
 
 const dict = {
   ko: {
-    appTitle: 'DKST-Even-Web-Gateway',
+    appTitle: 'DKST Even Web Gateway',
     serverCard: '게이트웨이 서버 연결',
     serverUrl: '서버 주소 (LAN / HTTPS 터널)',
     apiToken: 'API 토큰 (선택)',
@@ -41,9 +41,15 @@ const dict = {
     back: '뒤로',
     autoOn: '자동',
     autoOff: '수동',
+    helpMenu: '[? 도움말]',
+    helpTitle: 'DKST Even Web Gateway 도움말',
+    helpBody:
+      '1. 데스크탑 게이트웨이 연동: PC/Mac에 DKST Even Web Gateway 데스크탑 앱을 설치·실행하고 원하는 사이트(RSS, 뉴스, 게시판, 웹페이지)를 등록하세요. 폰 Even 앱에서 데스크탑의 LAN 주소 또는 HTTPS Quick Tunnel 주소(필요 시 API 토큰)를 입력해 저장하면 연결됩니다.\n\n' +
+      '2. 목록 조작: 위/아래 스크롤로 항목을 이동하고, 한 번 탭으로 진입합니다. 사이트나 아티클 목록에서 길게 누르기(롱탭)하면 해당 사이트를 즉시 새로고침합니다. 두 번 탭하면 이전 화면으로 돌아가며 첫 화면에서 두 번 탭하면 앱을 종료합니다.\n\n' +
+      '3. 아티클 읽기: 위/아래 스크롤로 본문을 이동합니다. 본문 끝에서 아래로 스크롤하면 다음 아티클로, 처음에서 위로 스크롤하면 이전 아티클로 넘어갑니다. 한 번 탭하면 자동 스크롤을 켜거나 끌 수 있고, 두 번 탭하면 방금 읽던 아티클 위치의 목록으로 돌아갑니다.',
   },
   en: {
-    appTitle: 'DKST-Even-Web-Gateway',
+    appTitle: 'DKST Even Web Gateway',
     serverCard: 'Gateway Server Connection',
     serverUrl: 'Server URL (LAN / HTTPS Tunnel)',
     apiToken: 'API Token (optional)',
@@ -82,9 +88,15 @@ const dict = {
     back: 'Back',
     autoOn: 'AUTO',
     autoOff: 'MAN',
+    helpMenu: '[? Help]',
+    helpTitle: 'DKST Even Web Gateway Help',
+    helpBody:
+      '1. Desktop Gateway Setup: Install and run the DKST Even Web Gateway desktop app on your PC or Mac, then add sites (RSS, news, forums, or web pages). In the Even phone app, enter your desktop LAN URL or HTTPS Quick Tunnel URL (plus API token if set) and tap Save & Connect.\n\n' +
+      '2. List Controls: Scroll up/down to browse and tap to open. Long-press on a site or article list to refresh that site immediately. Double-tap to go back, or double-tap on the Sites screen to exit.\n\n' +
+      '3. Reading Articles: Scroll up/down to read. Scrolling past the end opens the next article; scrolling above the start opens the previous article. Single-tap toggles auto-scroll (or next page in settings). Double-tap returns to the article list at your current position.',
   },
   ja: {
-    appTitle: 'DKST-Even-Web-Gateway',
+    appTitle: 'DKST Even Web Gateway',
     serverCard: 'ゲートウェイサーバー接続',
     serverUrl: 'サーバーURL (LAN / HTTPSトンネル)',
     apiToken: 'APIトークン (任意)',
@@ -123,9 +135,15 @@ const dict = {
     back: '戻る',
     autoOn: '自動',
     autoOff: '手動',
+    helpMenu: '[? ヘルプ]',
+    helpTitle: 'DKST Even Web Gateway ヘルプ',
+    helpBody:
+      '1. デスクトップ連携: PC/MacにDKST Even Web Gatewayアプリをインストールして起動し、読みたいサイト(RSS・ニュース・掲示板・Webページ)を登録してください。スマホのEvenアプリでLANアドレスまたはHTTPS Quick Tunnel URL(必要ならAPIトークン)を入力して保存すると接続されます。\n\n' +
+      '2. リスト操作: 上下スクロールで移動し、1回タップで開きます。サイトや記事一覧で長押し(ロングタップ)すると対象サイトを即座に更新します。2回タップで前の画面へ戻り、トップ画面で2回タップすると終了します。\n\n' +
+      '3. 記事閲覧: 上下スクロールで本文を読み進めます。末尾で下スクロールすると次の記事へ、先頭で上スクロールすると前の記事へ移動します。1回タップで自動スクロールを切替、2回タップで直前に読んでいた位置の一覧に戻ります。',
   },
   zh: {
-    appTitle: 'DKST-Even-Web-Gateway',
+    appTitle: 'DKST Even Web Gateway',
     serverCard: '网关服务器连接',
     serverUrl: '服务器地址 (LAN / HTTPS 隧道)',
     apiToken: 'API 令牌 (可选)',
@@ -164,6 +182,12 @@ const dict = {
     back: '返回',
     autoOn: '自动',
     autoOff: '手动',
+    helpMenu: '[? 帮助]',
+    helpTitle: 'DKST Even Web Gateway 帮助',
+    helpBody:
+      '1. 桌面网关连接: 请先在 PC/Mac 上安装并运行 DKST Even Web Gateway 桌面端，添加想浏览的网站(RSS、新闻、论坛或网页)。随后在手机 Even 应用中输入桌面端 LAN 地址或 HTTPS Quick Tunnel 地址(如有令牌请一并填写)并保存连接。\n\n' +
+      '2. 列表操作: 上下滚动切换条目，单击进入。在站点或文章列表中长按可立即刷新当前站点。双击返回上一级，在站点首页双击退出应用。\n\n' +
+      '3. 阅读文章: 上下滚动翻阅正文；到达末尾继续下滑进入下一篇，在开头上滑返回上一篇。单击切换自动滚动，双击返回文章列表并停留在刚阅读的位置。',
   },
 } as const;
 

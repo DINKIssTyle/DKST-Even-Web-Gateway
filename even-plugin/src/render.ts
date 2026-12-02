@@ -4,8 +4,10 @@ import { NATIVE_LINE_HEIGHT, TEXT_WIDTH } from './display-lines.ts';
 
 export const VIEW_WIDTH = TEXT_WIDTH;
 export const VIEW_HEIGHT = 288;
-export const TITLE_HEIGHT = NATIVE_LINE_HEIGHT;
-export const BODY_Y = HEADER_HEIGHT + TITLE_HEIGHT + 2;
+export const TITLE_HEIGHT = NATIVE_LINE_HEIGHT + 4;
+export const TITLE_MAX_WIDTH = VIEW_WIDTH - 32;
+export const BODY_Y = HEADER_HEIGHT + TITLE_HEIGHT + 4;
+export const MAX_BODY_LINES = Math.floor((VIEW_HEIGHT - BODY_Y) / NATIVE_LINE_HEIGHT);
 
 export function photoGeometry(visibleLines: number, scale: ImageScale) {
   const width = Math.round((160 * scale) / 100);
@@ -18,6 +20,16 @@ export function photoGeometry(visibleLines: number, scale: ImageScale) {
     width,
     height,
   };
+}
+
+/** Computes how many body lines fit without overlapping the article photo when shown. */
+export function effectiveVisibleLines(requestedLines: number, showPhoto: boolean, scale: ImageScale): number {
+  const clamped = Math.max(1, Math.min(MAX_BODY_LINES, requestedLines));
+  if (!showPhoto) return clamped;
+  const photoHeight = Math.round((96 * scale) / 100);
+  const available = VIEW_HEIGHT - BODY_Y - photoHeight - 6;
+  const maxWithPhoto = Math.max(1, Math.floor(available / NATIVE_LINE_HEIGHT));
+  return Math.min(clamped, maxWithPhoto);
 }
 
 export async function renderGrayscaleImage(blob: Blob, width: number, height: number, brightness: Brightness): Promise<number[]> {

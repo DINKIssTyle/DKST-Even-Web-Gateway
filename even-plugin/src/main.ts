@@ -6,7 +6,7 @@ import { t, type I18nKey } from './i18n.ts';
 import { SettingsStore } from './native-settings.ts';
 import { nativeTimers } from './native-timers.ts';
 import { NavigationState, type ListEntry } from './navigation.ts';
-import { blankImageBytes, photoGeometry, renderGrayscaleImage } from './render.ts';
+import { blankImageBytes, effectiveVisibleLines, photoGeometry, renderGrayscaleImage } from './render.ts';
 import { DEFAULT_SETTINGS, normalizeServerUrl, sanitizeSettings, type Language, type Settings } from './settings.ts';
 import { installInteractionGuards } from './ui-interaction.ts';
 
@@ -112,12 +112,20 @@ function stopAutoScroll() {
   }
 }
 
+function readerShowPhoto(): boolean {
+  return settings.showImages && Boolean(nav.currentArticle?.imageUrl);
+}
+
+function currentVisibleLines(): number {
+  return effectiveVisibleLines(settings.visibleLines, readerShowPhoto(), settings.imageScale);
+}
+
 function startAutoScroll() {
   stopAutoScroll();
   if (nav.screen !== 'reader') return;
   nav.autoScrolling = true;
   autoTimer = nativeTimers.setInterval(() => {
-    const moved = nav.advanceAutoScroll(settings.visibleLines);
+    const moved = nav.advanceAutoScroll(currentVisibleLines());
     if (!moved) {
       const nextArt = nav.adjacentArticle(1);
       stopAutoScroll();
@@ -146,7 +154,7 @@ function handleReaderTap() {
 function handleReaderScroll(delta: -1 | 1, forceForeground = false) {
   if (nav.screen !== 'reader') return;
   if (nav.autoScrolling) stopAutoScroll();
-  if (nav.scrollReader(delta, settings.visibleLines, settings.scrollUnit)) {
+  if (nav.scrollReader(delta, currentVisibleLines(), settings.scrollUnit)) {
     syncGlasses(forceForeground);
     syncStatusAndPreview();
     return;
@@ -202,6 +210,13 @@ async function handleListSelect(listIndex: number) {
     }
     if (entry.kind === 'next') {
       nav.sitePage += 1;
+      syncGlasses();
+      syncStatusAndPreview();
+      return;
+    }
+    if (entry.kind === 'help') {
+      cancelArticlePhoto(true);
+      nav.openHelp(t(settings.language, 'helpTitle'), t(settings.language, 'helpBody'));
       syncGlasses();
       syncStatusAndPreview();
       return;
@@ -406,11 +421,9 @@ async function loadArticlePhoto(articleId: number, imageUrl: string) {
     return;
   }
 
-  const geom = photoGeometry(settings.visibleLines, settings.imageScale);
+  const geom = photoGeometry(currentVisibleLines(), settings.imageScale);
   if (!imageUrl) {
-    const blank = await blankImageBytes(geom.width, geom.height);
-    if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
-    currentPhotoBytes = blank;
+    currentPhotoBytes = [];
     syncGlasses();
     return;
   }
@@ -450,7 +463,7 @@ async function rerenderCurrentPhoto() {
     return;
   }
   const gen = ++photoGeneration;
-  const geom = photoGeometry(settings.visibleLines, settings.imageScale);
+  const geom = photoGeometry(currentVisibleLines(), settings.imageScale);
   const bytes = currentPhotoBlob
     ? await renderGrayscaleImage(currentPhotoBlob, geom.width, geom.height, settings.imageBrightness)
     : await blankImageBytes(geom.width, geom.height);
@@ -471,14 +484,14 @@ function buildFrame(): GlassesFrame {
       : nav.message
         ? nav.message
         : `${t(lang, 'sitesHeader')} (${nav.sites.length})`;
-    listEntries = nav.buildSiteListEntries(t(lang, 'prevPage'), t(lang, 'nextPage'), emptyLabel);
+    listEntries = nav.buildSiteListEntries(t(lang, 'prevPage'), t(lang, 'nextPage'), emptyLabel, t(lang, 'helpMenu'));
     const stateTag = nav.sites.length === 0 ? `:${nav.loading ? 'loading' : nav.message || 'empty'}` : '';
     return {
       mode: 'sites',
       headerLeft,
       time,
       battery,
-      listKey: `sites:${nav.sitePage}:${nav.sites.map((s) => `${s.id}:${s.articleCount}`).join(',')}${stateTag}`,
+      listKey: `sites:${lang}:${nav.sitePage}:${nav.sites.map((s) => `${s.id}:${s.articleCount}`).join(',')}${stateTag}`,
       listItems: listEntries.map((e) => e.label),
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,
@@ -516,7 +529,9 @@ function buildFrame(): GlassesFrame {
     };
   }
 
-  const progress = nav.readerProgress(settings.visibleLines);
+  const showPhoto = readerShowPhoto();
+  const linesCount = currentVisibleLines();
+  const progress = nav.readerProgress(linesCount);
   const autoTag = nav.autoScrolling ? ` ${t(lang, 'autoOn')}` : '';
   return {
     mode: 'reader',
@@ -525,11 +540,11 @@ function buildFrame(): GlassesFrame {
     battery,
     articleId: String(nav.currentArticle?.id ?? ''),
     title: nav.currentArticle?.title || '',
-    body: nav.readerBodyText(settings.visibleLines),
-    visibleLines: settings.visibleLines,
-    showImages: settings.showImages,
+    body: nav.readerBodyText(linesCount),
+    visibleLines: linesCount,
+    showImages: showPhoto,
     imageScale: settings.imageScale,
-    photo: settings.showImages ? currentPhotoBytes : [],
+    photo: showPhoto ? currentPhotoBytes : [],
     headerBrightness: settings.headerBrightness,
     titleBrightness: settings.titleBrightness,
     bodyBrightness: settings.bodyBrightness,
@@ -542,6 +557,9 @@ function syncGlasses(forceForeground = false) {
 
 async function persistSettings(patch: Partial<Settings>, reconnect = false) {
   settings = sanitizeSettings({ ...settings, ...patch });
+  if (patch.language && nav.helpMode && nav.screen === 'reader') {
+    nav.openHelp(t(settings.language, 'helpTitle'), t(settings.language, 'helpBody'));
+  }
   try {
     await settingsStore.save(settings);
   } catch (err) {
@@ -632,7 +650,7 @@ function mountUI() {
           <label class="field">
             <span data-i18n="visibleLines"></span>
             <select id="sel-lines">
-              ${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join('')}
+              ${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}">${n}</option>`).join('')}
             </select>
           </label>
         </div>
@@ -681,7 +699,7 @@ function mountUI() {
         </div>
       </section>
 
-      <footer class="footer">DKST-Even-Web-Gateway v${escapeHtml(VERSION)} · (C) 2026 DINKI'ssTyle</footer>
+      <footer class="footer">DKST Even Web Gateway v${escapeHtml(VERSION)} · Copyright (C) 2026 DINKI'ssTyle</footer>
     </div>
   `;
 
@@ -736,6 +754,7 @@ function mountUI() {
     } else {
       await loadSites();
     }
+    glasses.forceResync();
   });
 
   root.querySelector('#hud-content')?.addEventListener('click', (event) => {

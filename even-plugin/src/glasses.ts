@@ -12,11 +12,11 @@ import {
   type DeviceStatus,
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk';
-import type { Brightness, ImageScale } from './appearance.ts';
+import { brightnessToRatio, type Brightness, type ImageScale } from './appearance.ts';
 import { NATIVE_LINE_HEIGHT, truncateListItem, truncateToWidth } from './display-lines.ts';
 import { buildHeaderLayout, HEADER_HEIGHT } from './hud-status.ts';
 import { nativeTimers } from './native-timers.ts';
-import { BODY_Y, photoGeometry, TITLE_HEIGHT, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
+import { BODY_Y, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
 import type { ScreenMode } from './navigation.ts';
 
 export interface GlassesFrame {
@@ -98,6 +98,24 @@ export class GlassesDisplay {
       if (this.ready || ++attempts >= 50) nativeTimers.clearInterval(poll);
     }, 300);
     window.addEventListener('flutterInAppWebViewPlatformReady', check, { once: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.bridge) {
+        this.forceResync();
+      }
+    });
+  }
+
+  /** Forces a full page rebuild on the glasses to recover from system interrupts (calls/notifications). */
+  forceResync() {
+    this.foreground = true;
+    this.layoutSignature = '';
+    this.resetCache();
+    if (this.ready && this.latest) {
+      this.present(this.latest);
+    } else if (!this.ready && !this.starting && (this.bridge || this.hasHost)) {
+      this.broken = false;
+      void this.connect();
+    }
   }
 
   private async timed<T>(promise: Promise<T>, fatal = true): Promise<T> {
@@ -145,16 +163,18 @@ export class GlassesDisplay {
             return;
           }
           if (type === OsEventTypeList.FOREGROUND_ENTER_EVENT) {
+            this.reportDiag('fg enter -> resync');
+            this.forceResync();
+            return;
+          }
+
+          // Any user interaction from glasses proves the app is active in foreground again
+          // (Even OS may resume after a call/notification without firing FOREGROUND_ENTER_EVENT).
+          if (!this.foreground) {
             this.foreground = true;
             this.layoutSignature = '';
             this.resetCache();
-            if (this.ready && this.latest) {
-              this.present(this.latest);
-            } else if (!this.ready && !this.starting && this.bridge) {
-              this.broken = false;
-              void this.connect();
-            }
-            return;
+            this.reportDiag('input recovered fg');
           }
 
           if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
@@ -242,7 +262,7 @@ export class GlassesDisplay {
     this.headerLeftKey = `${header.left.content}:${frame.headerBrightness}`;
     this.headerRightKey = `${header.right.content}:${frame.headerBrightness}`;
     if (frame.mode === 'reader') {
-      const title = truncateToWidth(frame.title || 'DKST-Even-Web-Gateway', VIEW_WIDTH);
+      const title = truncateToWidth(frame.title || 'DKST Even Web Gateway', TITLE_MAX_WIDTH);
       this.titleKey = `${title}:${frame.titleBrightness}`;
       this.bodyKey = `${frame.body || ' '}:${frame.bodyBrightness}`;
     } else {
@@ -374,7 +394,9 @@ export class GlassesDisplay {
 
     // Reader mode
     const photo = photoGeometry(frame.visibleLines, frame.imageScale);
-    const title = truncateToWidth(frame.title || 'DKST-Even-Web-Gateway', VIEW_WIDTH);
+    const title = truncateToWidth(frame.title || 'DKST Even Web Gateway', TITLE_MAX_WIDTH);
+    // Match DINKIssTyle even-realities plugin: Gray4 (4..15) border on title + body boxes.
+    const borderColor = Math.max(4, Math.round(15 * brightnessToRatio(frame.titleBrightness)));
     return {
       containerTotalNum: frame.showImages ? 5 : 4,
       textObject: [
@@ -413,8 +435,10 @@ export class GlassesDisplay {
           yPosition: HEADER_HEIGHT,
           width: VIEW_WIDTH,
           height: TITLE_HEIGHT,
-          paddingLength: 0,
-          borderWidth: 0,
+          paddingLength: 2,
+          borderWidth: 1,
+          borderColor,
+          borderRadius: 4,
           content: title || ' ',
           textColor: frame.titleBrightness,
           isEventCapture: 1,
@@ -426,7 +450,7 @@ export class GlassesDisplay {
           xPosition: 0,
           yPosition: BODY_Y,
           width: VIEW_WIDTH,
-          height: frame.visibleLines * NATIVE_LINE_HEIGHT,
+          height: Math.min(VIEW_HEIGHT - BODY_Y, frame.visibleLines * NATIVE_LINE_HEIGHT),
           paddingLength: 0,
           borderWidth: 0,
           content: frame.body || ' ',
@@ -451,7 +475,20 @@ export class GlassesDisplay {
     };
   }
 
-  private async send(frame: GlassesFrame) {
+  private async upgradeText(bridge: EvenAppBridge, containerID: number, containerName: string, content: string, textColor: Brightness): Promise<boolean> {
+    return this.timed(
+      bridge.textContainerUpgrade(
+        new TextContainerUpgrade({
+          containerID,
+          containerName,
+          content,
+          textColor,
+        }),
+      ),
+    );
+  }
+
+  private async send(frame: GlassesFrame, allowSelfHeal = true): Promise<void> {
     if (!this.foreground) return;
     const bridge = this.bridge!;
     const sig = this.signatureOf(frame);
@@ -466,36 +503,37 @@ export class GlassesDisplay {
       this.syncCacheFromFrame(frame);
     }
 
+    const recoverOrThrow = async (label: string) => {
+      if (allowSelfHeal && this.foreground) {
+        this.reportDiag(`${label} failed -> rebuild`);
+        this.layoutSignature = '';
+        this.resetCache();
+        await this.send(frame, false);
+        return;
+      }
+      throw new Error(`${label} failed`);
+    };
+
     if (!this.foreground) return;
     const header = buildHeaderLayout(frame.headerLeft, frame.time, frame.battery);
     const leftKey = `${header.left.content}:${frame.headerBrightness}`;
     if (this.headerLeftKey !== leftKey) {
-      await this.timed(
-        bridge.textContainerUpgrade(
-          new TextContainerUpgrade({
-            containerID: 10,
-            containerName: 'gw-head-left',
-            content: header.left.content,
-            textColor: frame.headerBrightness,
-          }),
-        ),
-      );
+      const ok = await this.upgradeText(bridge, 10, 'gw-head-left', header.left.content, frame.headerBrightness);
+      if (!ok) {
+        await recoverOrThrow('head-left');
+        return;
+      }
       this.headerLeftKey = leftKey;
     }
 
     if (!this.foreground) return;
     const rightKey = `${header.right.content}:${frame.headerBrightness}`;
     if (this.headerRightKey !== rightKey) {
-      await this.timed(
-        bridge.textContainerUpgrade(
-          new TextContainerUpgrade({
-            containerID: 11,
-            containerName: 'gw-head-right',
-            content: header.right.content,
-            textColor: frame.headerBrightness,
-          }),
-        ),
-      );
+      const ok = await this.upgradeText(bridge, 11, 'gw-head-right', header.right.content, frame.headerBrightness);
+      if (!ok) {
+        await recoverOrThrow('head-right');
+        return;
+      }
       this.headerRightKey = rightKey;
     }
 
@@ -506,19 +544,14 @@ export class GlassesDisplay {
     }
 
     if (!this.foreground) return;
-    const title = truncateToWidth(frame.title || ' ', VIEW_WIDTH);
+    const title = truncateToWidth(frame.title || ' ', TITLE_MAX_WIDTH);
     const nextTitleKey = `${title}:${frame.titleBrightness}`;
     if (this.titleKey !== nextTitleKey) {
-      await this.timed(
-        bridge.textContainerUpgrade(
-          new TextContainerUpgrade({
-            containerID: 1,
-            containerName: 'gw-title',
-            content: title || ' ',
-            textColor: frame.titleBrightness,
-          }),
-        ),
-      );
+      const ok = await this.upgradeText(bridge, 1, 'gw-title', title || ' ', frame.titleBrightness);
+      if (!ok) {
+        await recoverOrThrow('title');
+        return;
+      }
       this.titleKey = nextTitleKey;
     }
 
@@ -526,16 +559,11 @@ export class GlassesDisplay {
     const body = frame.body || ' ';
     const nextBodyKey = `${body}:${frame.bodyBrightness}`;
     if (this.bodyKey !== nextBodyKey) {
-      await this.timed(
-        bridge.textContainerUpgrade(
-          new TextContainerUpgrade({
-            containerID: 2,
-            containerName: 'gw-body',
-            content: body,
-            textColor: frame.bodyBrightness,
-          }),
-        ),
-      );
+      const ok = await this.upgradeText(bridge, 2, 'gw-body', body, frame.bodyBrightness);
+      if (!ok) {
+        await recoverOrThrow('body');
+        return;
+      }
       this.bodyKey = nextBodyKey;
     }
 

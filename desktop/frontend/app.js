@@ -470,6 +470,7 @@ $('btn-open-settings').addEventListener('click', async () => {
     $('cfg-chrome').value = cfg.chromePath || '';
     $('cfg-allow-private').checked = !!cfg.allowPrivateNetwork;
     $('cfg-autostart').checked = !!cfg.autoStartServer;
+    $('cfg-launch-login').checked = !!cfg.launchAtLogin;
     $('settings-dialog').showModal();
   } catch (err) {
     showToast(`Failed to load settings: ${err}`, 'error');
@@ -504,6 +505,7 @@ $('settings-form').addEventListener('submit', async (e) => {
     chromePath: $('cfg-chrome').value.trim(),
     allowPrivateNetwork: $('cfg-allow-private').checked,
     autoStartServer: $('cfg-autostart').checked,
+    launchAtLogin: $('cfg-launch-login').checked,
   };
   try {
     const saved = await backend().SaveServerConfig(nextCfg);
@@ -533,6 +535,10 @@ window.runtime?.EventsOn?.('gateway:log', (line) => {
   if (!el) return;
   el.textContent = el.textContent ? `${el.textContent}\n${line}` : line;
   el.scrollTop = el.scrollHeight;
+});
+
+window.runtime?.EventsOn?.('gateway:status', (st) => {
+  if (st) renderStatus(st);
 });
 
 window.addEventListener('DOMContentLoaded', () => {

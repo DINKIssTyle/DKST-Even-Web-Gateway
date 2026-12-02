@@ -75,6 +75,7 @@ type ServerConfig struct {
 	AllowPrivateNetwork bool   `json:"allowPrivateNetwork"`
 	ChromePath          string `json:"chromePath"`
 	AutoStartServer     bool   `json:"autoStartServer"`
+	LaunchAtLogin       bool   `json:"launchAtLogin"`
 }
 
 func DefaultServerConfig() ServerConfig {
@@ -85,5 +86,6 @@ func DefaultServerConfig() ServerConfig {
 		AllowPrivateNetwork: false,
 		ChromePath:          "",
 		AutoStartServer:     true,
+		LaunchAtLogin:       false,
 	}
 }

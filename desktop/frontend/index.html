@@ -1,210 +1,218 @@
 <!doctype html>
 <html lang="ko">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DKST-Even-Web-Gateway</title>
-    <link rel="stylesheet" href="./style.css" />
-  </head>
-  <body>
-    <header class="topbar">
-      <div class="brand">
-        <h1>DKST-Even-Web-Gateway</h1>
-        <span id="server-badge" class="badge off">STOPPED</span>
-      </div>
-      <div class="topbar-actions">
-        <button id="btn-toggle-server" class="btn primary">Start Server</button>
-        <button id="btn-toggle-tunnel" class="btn">Start Quick Tunnel</button>
-        <button id="btn-open-settings" class="btn">Server Settings</button>
-      </div>
-    </header>
 
-    <section class="status-strip">
-      <div class="status-row">
-        <div class="status-item">
-          <span class="label">Local</span>
-          <code id="local-url">-</code>
-          <button id="btn-copy-local" class="btn tiny" disabled>Copy</button>
-        </div>
-        <div class="status-item">
-          <span class="label">LAN (Wi-Fi)</span>
-          <code id="lan-url">-</code>
-          <button id="btn-copy-lan" class="btn tiny" disabled>Copy</button>
-        </div>
-        <div class="status-item">
-          <span class="label">HTTPS Tunnel</span>
-          <code id="tunnel-url">Not running</code>
-          <button id="btn-copy-tunnel" class="btn tiny" disabled>Copy</button>
-        </div>
-        <div class="status-item">
-          <span class="label">API Token</span>
-          <code id="token-preview">None</code>
-          <button id="btn-copy-token" class="btn tiny" disabled>Copy</button>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DKST Even Web Gateway</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+
+<body class="no-select">
+  <header class="topbar no-select">
+    <div class="brand">
+      <h1>DKST Even Web Gateway</h1>
+      <span id="server-badge" class="badge off">STOPPED</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-toggle-server" class="btn primary">Start Server</button>
+      <button id="btn-toggle-tunnel" class="btn">Start Quick Tunnel</button>
+      <button id="btn-open-settings" class="btn">Server Settings</button>
+    </div>
+  </header>
+
+  <section class="status-strip">
+    <div class="status-row">
+      <div class="status-item">
+        <span class="label">Local</span>
+        <code id="local-url">-</code>
+        <button id="btn-copy-local" class="btn tiny" disabled>Copy</button>
+      </div>
+      <div class="status-item">
+        <span class="label">LAN (Wi-Fi)</span>
+        <code id="lan-url">-</code>
+        <button id="btn-copy-lan" class="btn tiny" disabled>Copy</button>
+      </div>
+      <div class="status-item">
+        <span class="label">HTTPS Tunnel</span>
+        <code id="tunnel-url">Not running</code>
+        <button id="btn-copy-tunnel" class="btn tiny" disabled>Copy</button>
+      </div>
+      <div class="status-item">
+        <span class="label">API Token</span>
+        <code id="token-preview">None</code>
+        <button id="btn-copy-token" class="btn tiny" disabled>Copy</button>
+      </div>
+    </div>
+    <div class="connect-hint">
+      Connect from Even Realities app: enter the <strong>LAN URL</strong> (same Wi-Fi) or <strong>HTTPS Tunnel
+        URL</strong> (remote/cellular) and your <strong>API Token</strong> (if configured).
+    </div>
+  </section>
+
+  <main class="workspace">
+    <aside class="panel sites-panel">
+      <div class="panel-head">
+        <h2>Sites</h2>
+        <div class="head-actions">
+          <button id="btn-refresh-all" class="btn small" title="Refresh all enabled sites">Refresh All</button>
+          <button id="btn-new-site" class="btn small primary">+ Add Site</button>
         </div>
       </div>
-      <div class="connect-hint">
-        Connect from Even Realities app: enter the <strong>LAN URL</strong> (same Wi-Fi) or <strong>HTTPS Tunnel URL</strong> (remote/cellular) and your <strong>API Token</strong> (if configured).
+      <div id="site-list" class="list"></div>
+    </aside>
+
+    <section class="panel editor-panel">
+      <div class="tabs">
+        <button class="tab active" data-tab="articles">Articles &amp; Preview</button>
+        <button class="tab" data-tab="edit">Site Settings / Parser</button>
+        <button class="tab" data-tab="logs">Server Logs</button>
+      </div>
+
+      <div id="tab-articles" class="tab-body active">
+        <div class="panel-head">
+          <h3 id="selected-site-title">Select a site</h3>
+          <button id="btn-refresh-site" class="btn small" disabled>Refresh Now</button>
+        </div>
+        <div class="articles-split">
+          <div id="article-list" class="list"></div>
+          <article id="article-preview" class="preview">
+            <p class="muted">Select an article to inspect its extracted glasses-ready text.</p>
+          </article>
+        </div>
+      </div>
+
+      <div id="tab-edit" class="tab-body">
+        <form id="site-form" class="form">
+          <input type="hidden" id="site-id" />
+          <input type="hidden" id="site-sort-order" />
+          <div class="row">
+            <label>
+              Site Name
+              <input id="site-name" type="text" placeholder="e.g. 연합뉴스TV 정치 / GeekNews" required />
+            </label>
+            <label>
+              Kind
+              <select id="site-kind">
+                <option value="auto">Auto (RSS → HTML List → Single Page)</option>
+                <option value="rss">RSS / Atom Feed</option>
+                <option value="html_list">HTML Article List</option>
+                <option value="single_page">Single Web Page</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            URL
+            <input id="site-url" type="url" placeholder="https://example.com/news" required />
+          </label>
+          <div class="row">
+            <label>
+              Render Mode
+              <select id="site-render">
+                <option value="static">Static HTTP (Fast)</option>
+                <option value="browser">Headless Chrome (JS / SPA)</option>
+              </select>
+            </label>
+            <label>
+              Refresh (min)
+              <input id="site-interval" type="number" min="1" max="1440" value="15" />
+            </label>
+            <label>
+              Max Articles
+              <input id="site-max" type="number" min="1" max="100" value="30" />
+            </label>
+          </div>
+          <div class="row">
+            <label>
+              List CSS Selector (optional)
+              <input id="site-list-sel" type="text" placeholder="e.g. .topic_row a.title" />
+            </label>
+            <label>
+              Title Selector (optional)
+              <input id="site-title-sel" type="text" placeholder="e.g. h2" />
+            </label>
+          </div>
+          <label>
+            Content CSS Selector (optional)
+            <input id="site-content-sel" type="text" placeholder="e.g. article.post-content (blank = Readability)" />
+          </label>
+          <label class="checkbox">
+            <input id="site-enabled" type="checkbox" checked />
+            Enabled (visible to Even glasses plugin)
+          </label>
+          <div class="form-actions">
+            <button type="button" id="btn-test-site" class="btn">Test Parse</button>
+            <button type="submit" class="btn primary">Save Site</button>
+            <button type="button" id="btn-delete-site" class="btn danger" hidden>Delete</button>
+          </div>
+          <div id="delete-confirm-bar" class="confirm-bar" hidden>
+            <span>Delete this site and all cached articles?</span>
+            <div class="confirm-actions">
+              <button type="button" id="btn-confirm-delete" class="btn small danger solid">Confirm Delete</button>
+              <button type="button" id="btn-cancel-delete" class="btn small">Cancel</button>
+            </div>
+          </div>
+        </form>
+        <div id="test-result" class="test-result" hidden></div>
+      </div>
+
+      <div id="tab-logs" class="tab-body">
+        <div class="panel-head">
+          <h3>Gateway Activity Logs</h3>
+          <button id="btn-clear-logs" class="btn small">Clear View</button>
+        </div>
+        <pre id="log-output" class="logs"></pre>
       </div>
     </section>
+  </main>
 
-    <main class="workspace">
-      <aside class="panel sites-panel">
-        <div class="panel-head">
-          <h2>Sites</h2>
-          <div class="head-actions">
-            <button id="btn-refresh-all" class="btn small" title="Refresh all enabled sites">Refresh All</button>
-            <button id="btn-new-site" class="btn small primary">+ Add Site</button>
-          </div>
-        </div>
-        <div id="site-list" class="list"></div>
-      </aside>
-
-      <section class="panel editor-panel">
-        <div class="tabs">
-          <button class="tab active" data-tab="articles">Articles &amp; Preview</button>
-          <button class="tab" data-tab="edit">Site Settings / Parser</button>
-          <button class="tab" data-tab="logs">Server Logs</button>
-        </div>
-
-        <div id="tab-articles" class="tab-body active">
-          <div class="panel-head">
-            <h3 id="selected-site-title">Select a site</h3>
-            <button id="btn-refresh-site" class="btn small" disabled>Refresh Now</button>
-          </div>
-          <div class="articles-split">
-            <div id="article-list" class="list"></div>
-            <article id="article-preview" class="preview">
-              <p class="muted">Select an article to inspect its extracted glasses-ready text.</p>
-            </article>
-          </div>
-        </div>
-
-        <div id="tab-edit" class="tab-body">
-          <form id="site-form" class="form">
-            <input type="hidden" id="site-id" />
-            <input type="hidden" id="site-sort-order" />
-            <div class="row">
-              <label>
-                Site Name
-                <input id="site-name" type="text" placeholder="e.g. 연합뉴스TV 정치 / GeekNews" required />
-              </label>
-              <label>
-                Kind
-                <select id="site-kind">
-                  <option value="auto">Auto (RSS → HTML List → Single Page)</option>
-                  <option value="rss">RSS / Atom Feed</option>
-                  <option value="html_list">HTML Article List</option>
-                  <option value="single_page">Single Web Page</option>
-                </select>
-              </label>
-            </div>
-            <label>
-              URL
-              <input id="site-url" type="url" placeholder="https://example.com/news" required />
-            </label>
-            <div class="row">
-              <label>
-                Render Mode
-                <select id="site-render">
-                  <option value="static">Static HTTP (Fast)</option>
-                  <option value="browser">Headless Chrome (JS / SPA)</option>
-                </select>
-              </label>
-              <label>
-                Refresh (min)
-                <input id="site-interval" type="number" min="1" max="1440" value="15" />
-              </label>
-              <label>
-                Max Articles
-                <input id="site-max" type="number" min="1" max="100" value="30" />
-              </label>
-            </div>
-            <div class="row">
-              <label>
-                List CSS Selector (optional)
-                <input id="site-list-sel" type="text" placeholder="e.g. .topic_row a.title" />
-              </label>
-              <label>
-                Title Selector (optional)
-                <input id="site-title-sel" type="text" placeholder="e.g. h2" />
-              </label>
-            </div>
-            <label>
-              Content CSS Selector (optional)
-              <input id="site-content-sel" type="text" placeholder="e.g. article.post-content (blank = Readability)" />
-            </label>
-            <label class="checkbox">
-              <input id="site-enabled" type="checkbox" checked />
-              Enabled (visible to Even glasses plugin)
-            </label>
-            <div class="form-actions">
-              <button type="button" id="btn-test-site" class="btn">Test Parse</button>
-              <button type="submit" class="btn primary">Save Site</button>
-              <button type="button" id="btn-delete-site" class="btn danger" hidden>Delete</button>
-            </div>
-            <div id="delete-confirm-bar" class="confirm-bar" hidden>
-              <span>Delete this site and all cached articles?</span>
-              <div class="confirm-actions">
-                <button type="button" id="btn-confirm-delete" class="btn small danger solid">Confirm Delete</button>
-                <button type="button" id="btn-cancel-delete" class="btn small">Cancel</button>
-              </div>
-            </div>
-          </form>
-          <div id="test-result" class="test-result" hidden></div>
-        </div>
-
-        <div id="tab-logs" class="tab-body">
-          <div class="panel-head">
-            <h3>Gateway Activity Logs</h3>
-            <button id="btn-clear-logs" class="btn small">Clear View</button>
-          </div>
-          <pre id="log-output" class="logs"></pre>
-        </div>
-      </section>
-    </main>
-
-    <dialog id="settings-dialog" class="dialog">
-      <form id="settings-form" class="form">
-        <h3>Gateway Server Settings</h3>
-        <div class="row">
-          <label>
-            Bind Host
-            <input id="cfg-host" type="text" value="0.0.0.0" />
-          </label>
-          <label>
-            Port
-            <input id="cfg-port" type="number" min="1" max="65535" value="4174" />
-          </label>
-        </div>
+  <dialog id="settings-dialog" class="dialog">
+    <form id="settings-form" class="form">
+      <h3>Gateway Server Settings</h3>
+      <div class="row">
         <label>
-          API Token (optional — enter same token in Phone UI)
-          <div class="inline-field">
-            <input id="cfg-token" type="text" placeholder="Leave empty for open LAN access" />
-            <button type="button" id="btn-gen-token" class="btn small">Generate</button>
-            <button type="button" id="btn-copy-cfg-token" class="btn small">Copy</button>
-          </div>
+          Bind Host
+          <input id="cfg-host" type="text" value="0.0.0.0" />
         </label>
         <label>
-          Chrome Executable Path (optional, for Headless Chrome mode)
-          <input id="cfg-chrome" type="text" placeholder="Auto-detect system Chrome" />
+          Port
+          <input id="cfg-port" type="number" min="1" max="65535" value="4174" />
         </label>
-        <label class="checkbox">
-          <input id="cfg-allow-private" type="checkbox" />
-          Allow scraping local/private network URLs (intranet)
-        </label>
-        <label class="checkbox">
-          <input id="cfg-autostart" type="checkbox" checked />
-          Auto-start server when desktop app opens
-        </label>
-        <div class="form-actions">
-          <button type="button" id="btn-close-settings" class="btn">Cancel</button>
-          <button type="submit" class="btn primary">Save Settings</button>
+      </div>
+      <label>
+        API Token (optional — enter same token in Phone UI)
+        <div class="inline-field">
+          <input id="cfg-token" type="text" placeholder="Leave empty for open LAN access" />
+          <button type="button" id="btn-gen-token" class="btn small">Generate</button>
+          <button type="button" id="btn-copy-cfg-token" class="btn small">Copy</button>
         </div>
-      </form>
-    </dialog>
+      </label>
+      <label>
+        Chrome Executable Path (optional, for Headless Chrome mode)
+        <input id="cfg-chrome" type="text" placeholder="Auto-detect system Chrome" />
+      </label>
+      <label class="checkbox">
+        <input id="cfg-allow-private" type="checkbox" />
+        Allow scraping local/private network URLs (intranet)
+      </label>
+      <label class="checkbox">
+        <input id="cfg-autostart" type="checkbox" checked />
+        Auto-start server when desktop app opens
+      </label>
+      <label class="checkbox">
+        <input id="cfg-launch-login" type="checkbox" />
+        Start automatically at system login
+      </label>
+      <div class="form-actions">
+        <button type="button" id="btn-close-settings" class="btn">Cancel</button>
+        <button type="submit" class="btn primary">Save Settings</button>
+      </div>
+    </form>
+  </dialog>
 
-    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-    <script src="./app.js"></script>
-  </body>
+  <script src="./app.js"></script>
+</body>
+
 </html>

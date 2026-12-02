@@ -6,7 +6,7 @@ export type ScreenMode = 'sites' | 'articles' | 'reader';
 export const PAGE_SIZE = 16;
 
 export interface ListEntry {
-  kind: 'item' | 'prev' | 'next';
+  kind: 'item' | 'prev' | 'next' | 'help';
   label: string;
   itemIndex?: number;
 }
@@ -34,6 +34,7 @@ export class NavigationState {
   articles: GatewayArticleSummary[] = [];
   articleOffset = 0;
   currentArticle?: GatewayArticleDetail;
+  helpMode = false;
   bodyLines: string[] = [];
   lineOffset = 0;
   autoScrolling = false;
@@ -57,10 +58,32 @@ export class NavigationState {
   }
 
   openArticle(article: GatewayArticleDetail) {
+    this.helpMode = false;
     this.currentArticle = article;
     const body = article.contentText?.trim() || article.summary?.trim() || article.title;
     const prefix = article.publishedAt ? `${article.publishedAt} | ` : '';
     this.bodyLines = wrapLines(`${prefix}${body}`);
+    this.lineOffset = 0;
+    this.autoScrolling = false;
+    this.message = '';
+    this.screen = 'reader';
+  }
+
+  openHelp(title: string, body: string) {
+    this.helpMode = true;
+    this.currentArticle = {
+      id: -1,
+      siteId: -1,
+      title,
+      url: '',
+      author: '',
+      publishedAt: '',
+      summary: '',
+      contentText: body,
+      imageUrl: '',
+      isRead: true,
+    };
+    this.bodyLines = wrapLines(body);
     this.lineOffset = 0;
     this.autoScrolling = false;
     this.message = '';
@@ -72,6 +95,12 @@ export class NavigationState {
     this.autoScrolling = false;
     this.message = '';
     if (this.screen === 'reader') {
+      if (this.helpMode) {
+        this.helpMode = false;
+        this.currentArticle = undefined;
+        this.screen = 'sites';
+        return true;
+      }
       if (this.currentArticle) {
         const idx = this.articles.findIndex((a) => a.id === this.currentArticle?.id);
         if (idx >= 0) {
@@ -133,7 +162,7 @@ export class NavigationState {
   }
 
   adjacentArticle(delta: -1 | 1): GatewayArticleSummary | undefined {
-    if (!this.currentArticle || this.articles.length === 0) return undefined;
+    if (this.helpMode || !this.currentArticle || this.articles.length === 0) return undefined;
     const idx = this.articles.findIndex((a) => a.id === this.currentArticle?.id);
     if (idx < 0) return undefined;
     const nextIdx = idx + delta;
@@ -141,14 +170,18 @@ export class NavigationState {
     return this.articles[nextIdx];
   }
 
-  buildSiteListEntries(prevLabel: string, nextLabel: string, emptyLabel: string): ListEntry[] {
-    return paginateEntries(
+  buildSiteListEntries(prevLabel: string, nextLabel: string, emptyLabel: string, helpLabel?: string): ListEntry[] {
+    const entries = paginateEntries(
       this.sites.map((s) => `${s.name} (${s.articleCount})`),
       this.sitePage,
       prevLabel,
       nextLabel,
       emptyLabel,
     );
+    if (helpLabel) {
+      entries.push({ kind: 'help', label: truncateListItem(helpLabel) });
+    }
+    return entries;
   }
 
   buildArticleListEntries(prevLabel: string, nextLabel: string, emptyLabel: string): ListEntry[] {

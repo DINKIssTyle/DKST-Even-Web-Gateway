@@ -1,4 +1,8 @@
 * { box-sizing: border-box; }
+.no-select {
+  user-select: none;
+  -webkit-user-select: none; /* Safari/macOS WebView 대응 */
+}
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -8,6 +12,12 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+input, textarea, select, code, .preview, .logs, .test-result {
+  user-select: text;
+  -webkit-user-select: text;
 }
 .topbar {
   display: flex;
