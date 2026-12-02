@@ -5,11 +5,11 @@
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지)를 등록하면, **Even Realities 안경 플러그인(EHPK)**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 안경에서 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 안경에서 보고 있는 아티클 전체를 즉시 번역·요약·커스텀 프롬프트로 처리할 수 있습니다.
+데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지)를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
 
 ## 구성
 
-- [`desktop/`](desktop/): Go + Wails v2 네이티브 데스크탑 게이트웨이 앱 (SQLite 저장소, Hybrid RSS/HTML/CSS/Headless 수집기, 서버측 이미지 최적화, OpenAI 호환 AI 클라이언트, REST API 서버, 관리 GUI 및 시스템 트레이)
+- [`desktop/`](desktop/): Go + Wails v2 네이티브 데스크탑 게이트웨이 앱 (SQLite 저장소, Hybrid RSS/HTML/CSS/Headless 수집기, 서버측 이미지 최적화, OpenAI 호환 AI 클라이언트, REST API 서버, 내장 PWA 웹앱, 관리 GUI 및 시스템 트레이)
 - [`even-plugin/`](even-plugin/): Even Realities G1/G2 안경 플러그인 (Vite + TypeScript + `@evenrealities/even_hub_sdk` 0.0.16 + `@evenrealities/pretext`, `dkst-even-web-gateway.ehpk`)
 
 ## 주요 기능
@@ -19,8 +19,8 @@
 - **다양한 웹 소스 수집**: Auto(RSS → HTML 목록 → 단일 페이지), RSS/Atom 피드, HTML 목록, 단일 웹페이지 지원; 정적 HTTP(고속) 및 Headless Chrome(JS/SPA) 렌더링 모드 선택 가능
 - **유연한 파서 및 필터링**: 목록·제목·본문 CSS 셀렉터(본문은 `,`로 다중 셀렉터 지정 가능), 미지정 시 Readability 자동 본문 추출, `,`로 구분한 제목 제외 키워드 필터링
 - **사이트 관리**: 드래그 앤 드롭 및 위/아래 버튼으로 사이트 순서 정렬, 개별/전체 새로고침, 저장 전 파싱 테스트 미리보기
-- **이미지 최적화**: 본문 대표 이미지 우선 추출 및 사이트 공통 로고 자동 제외, 서버측 `288×144` 이내 리사이즈 프록시로 모바일·안경 대역폭 절감
-- **원격 연결 및 시스템 통합**: 로컬 LAN(Wi-Fi) 및 Cloudflare Quick Tunnel(HTTPS) 지원, 선택적 API Bearer 토큰 인증, 시스템 트레이 상주 및 로그인 시 자동 실행
+- **이미지 최적화**: 본문 대표 이미지 우선 추출 및 사이트 공통 로고 자동 제외, 안경용 기본 `288×144` 및 PWA용 최대 `1200×1200` 서버측 리사이즈 프록시 지원
+- **원격 연결 및 시스템 통합**: 로컬 LAN(Wi-Fi) 및 Cloudflare Quick Tunnel(HTTPS) 지원, 선택적 API Bearer 토큰 인증, `Server Settings`의 옵트인 PWA 웹 접속 토글, 시스템 트레이 상주 및 로그인 시 자동 실행
 - **유휴(Idle) 절전 자동 새로고침**: 서버 시작 직후 플러그인 접속이 없을 때는 `RUNNING (IDLE)` 상태로 대기하며, 플러그인 접속 시 `RUNNING`으로 전환해 갱신 주기가 지난 사이트를 백그라운드 새로고침; 설정 시간(기본 10분, `0` 입력 시 항상 활성) 동안 접속이 없으면 자동으로 다시 유휴 상태로 복귀
 - **OpenAI 호환 AI 연동**:
   - 상단 **`AI`** 버튼 모달에서 `host:port`만 입력해도 `http://`와 `/v1` 경로를 자동 보완하며, API 키(선택), 모델 목록 갱신·드롭다운 선택, 연결 테스트, 사용자 지정 프롬프트 1~3 등록을 지원
@@ -39,10 +39,21 @@
   - 서버에 캐시된 아티클 전체 원문을 OpenAI SSE 스트리밍(`stream: true`)으로 처리하며, `<think>` 추론 태그는 자동 필터링하고 450ms 쓰로틀링으로 안경 본문에 실시간 반영(읽고 있는 스크롤 위치 유지)
   - 처리 중 상단 헤더에 `AI 처리 중.` → `..` → `...` 애니메이션 표시; 더블탭 시 진행 중인 AI 요청을 즉시 취소하고 아티클 목록으로 이동, 폰 UI **`AI 중지`**로 요청만 취소 가능, AI 결과 보기 중 **`Menu` → `원문 보기`**로 원문 전환
 
-## 게이트웨이 REST API
+### 내장 PWA 웹앱 (`desktop/internal/server/pwa/`)
+
+- **옵트인 브라우저 접속 및 홈 화면 설치**: `Server Settings`에서 **Enable PWA Web App**을 켜면 게이트웨이 서버 주소(`/`)로 스마트폰·태블릿·PC 브라우저에서 바로 접속할 수 있으며, `manifest.webmanifest`와 Service Worker(`sw.js`)를 통해 홈 화면에 단독 앱으로 설치 가능
+- **API 키 로그인 유지**: 서버에 API 토큰이 설정되어 있으면 로그인 화면을 표시하며, 인증된 API 키를 브라우저(`localStorage`)에 저장해 자동 로그인을 유지 (설정 시트에서 로그아웃 가능; `/api/*`는 항상 토큰 인증 강제)
+- **테마 및 가독성**: **Auto(시스템 설정 연동) / Light / Dark** 3종 테마 및 4단계 글자 크기 조절 지원
+- **제스처 중심 조작**:
+  - 목록: **당겨서 새로고침(Pull-to-Refresh)**, 왼쪽 가장자리 우측 스와이프(뒤로)
+  - 리더: **좌/우 스와이프**(다음/이전 아티클), 왼쪽 가장자리 우측 스와이프 또는 **더블탭**(아티클 목록으로 즉시 이동 + 진행 중 AI 취소), **롱프레스** 또는 하단 `AI` 버튼(AI 액션 바텀 시트), 데스크탑 키보드 단축키(`←`/`→`/`Esc`/`A`/`R`)
+- **실시간 SSE 스트리밍 AI**: 안경과 동일하게 번역·요약·사용자 지정 프롬프트 1~3 및 사이트 전역 `site_content` 자동 스트리밍, `원문 보기` 토글, `AI 중지` 지원
+
+## 게이트웨이 엔드포인트
 
 | 엔드포인트 | 설명 |
 |---|---|
+| `GET /` | 내장 PWA 웹앱 (`EnablePWA` 활성화 시 서빙, 비활성 시 `404`) |
 | `GET /api/health` | 서버 상태 및 등록 사이트 수 확인 |
 | `GET /api/sites` | 활성화된 사이트 목록 조회 |
 | `GET /api/sites/:id/articles` | 사이트 아티클 목록 조회 (`aiTitle`, `hasAiContent` 포함) |
@@ -51,7 +62,7 @@
 | `POST /api/articles/:id/read` | 아티클 읽음 표시 |
 | `GET /api/ai/status` | AI 활성화 여부, 모델, 사용자 지정 프롬프트 상태 조회 |
 | `POST /api/articles/:id/ai` | 캐시된 아티클 전체에 AI 액션(`site_content`, `translate`, `summarize`, `custom1~3`) 실행 (JSON 및 SSE 스트리밍 지원) |
-| `GET /api/image?url=...` | 대표 이미지 리사이즈 프록시 |
+| `GET /api/image?url=...` | 대표 이미지 리사이즈 프록시 (기본 `288×144`, `w`/`h` 지정 시 최대 `1200×1200`) |
 
 ## 빠른 시작
 
