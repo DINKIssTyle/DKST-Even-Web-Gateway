@@ -175,6 +175,7 @@ func (s *Service) ScrapeSite(ctx context.Context, site store.Site) (string, stri
 	if kind == store.SiteKindRSS || (kind == store.SiteKindAuto && LooksLikeFeed(res.ContentType, res.Body)) {
 		articles, err := ParseFeed(site.ID, res.FinalURL, res.Body, site.MaxArticles)
 		if err == nil {
+			articles = FilterExcludedArticles(articles, site.ExcludeKeywords)
 			if len(articles) > 0 || kind == store.SiteKindRSS {
 				return string(store.SiteKindRSS), res.FinalURL, articles, nil
 			}
@@ -187,8 +188,11 @@ func (s *Service) ScrapeSite(ctx context.Context, site store.Site) (string, stri
 	if kind == store.SiteKindAuto && strings.TrimSpace(site.ListSelector) == "" {
 		if feedURL := DiscoverFeedURL(res.FinalURL, res.Body); feedURL != "" {
 			if feedRes, err := s.fetcher.FetchStatic(ctx, feedURL, "application/rss+xml,application/atom+xml,application/xml,text/xml,*/*"); err == nil {
-				if articles, err := ParseFeed(site.ID, feedRes.FinalURL, feedRes.Body, site.MaxArticles); err == nil && len(articles) > 0 {
-					return string(store.SiteKindRSS), feedRes.FinalURL, articles, nil
+				if articles, err := ParseFeed(site.ID, feedRes.FinalURL, feedRes.Body, site.MaxArticles); err == nil {
+					articles = FilterExcludedArticles(articles, site.ExcludeKeywords)
+					if len(articles) > 0 {
+						return string(store.SiteKindRSS), feedRes.FinalURL, articles, nil
+					}
 				}
 			}
 		}
@@ -199,6 +203,7 @@ func (s *Service) ScrapeSite(ctx context.Context, site store.Site) (string, stri
 	if err != nil {
 		return string(store.SiteKindHTMLList), res.FinalURL, nil, err
 	}
+	articles = FilterExcludedArticles(articles, site.ExcludeKeywords)
 	if len(articles) > 0 {
 		return string(store.SiteKindHTMLList), res.FinalURL, articles, nil
 	}
@@ -227,6 +232,22 @@ func (s *Service) ScrapeSite(ctx context.Context, site store.Site) (string, stri
 	}
 
 	return string(store.SiteKindHTMLList), res.FinalURL, []store.Article{}, nil
+}
+
+// FilterExcludedArticles drops articles whose title contains any comma-separated excluded keyword.
+func FilterExcludedArticles(articles []store.Article, excludeKeywords string) []store.Article {
+	keywords := store.ParseExcludeKeywords(excludeKeywords)
+	if len(keywords) == 0 || len(articles) == 0 {
+		return articles
+	}
+	out := make([]store.Article, 0, len(articles))
+	for _, a := range articles {
+		if store.TitleMatchesExcludeKeywords(a.Title, keywords) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // RefreshSite scrapes a registered site and persists its articles into SQLite.

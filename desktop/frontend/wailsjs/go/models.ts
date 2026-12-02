@@ -191,6 +191,7 @@ export namespace store {
 	    listSelector: string;
 	    titleSelector: string;
 	    contentSelector: string;
+	    excludeKeywords: string;
 	    refreshIntervalMin: number;
 	    maxArticles: number;
 	    enabled: boolean;
@@ -216,6 +217,7 @@ export namespace store {
 	        this.listSelector = source["listSelector"];
 	        this.titleSelector = source["titleSelector"];
 	        this.contentSelector = source["contentSelector"];
+	        this.excludeKeywords = source["excludeKeywords"];
 	        this.refreshIntervalMin = source["refreshIntervalMin"];
 	        this.maxArticles = source["maxArticles"];
 	        this.enabled = source["enabled"];

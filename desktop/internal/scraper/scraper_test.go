@@ -164,12 +164,24 @@ func TestExtractArticleContentPrefersBodyImageOverOGLogo(t *testing.T) {
 			<img data-src="/uploads/real-photo.jpg" alt="photo"/>
 		</article>
 	</body></html>`
-	extracted, err := ExtractArticleContent("https://example.com/free/7843169", []byte(html), "")
+	extracted, err := ExtractArticleContent("https://example.com/posts/1001", []byte(html), "")
 	if err != nil {
 		t.Fatalf("extract failed: %v", err)
 	}
 	if extracted.ImageURL != "https://example.com/uploads/real-photo.jpg" {
 		t.Fatalf("expected body image over og:image logo and avatar, got %q", extracted.ImageURL)
+	}
+}
+
+func TestFilterExcludedArticles(t *testing.T) {
+	items := []store.Article{
+		{Title: "공지 게시판 이용 안내"},
+		{Title: "[AD] 프로모션 안내"},
+		{Title: "오늘의 유용한 테크 뉴스"},
+	}
+	filtered := FilterExcludedArticles(items, "공지, ad")
+	if len(filtered) != 1 || filtered[0].Title != "오늘의 유용한 테크 뉴스" {
+		t.Fatalf("unexpected filtered articles: %+v", filtered)
 	}
 }
 

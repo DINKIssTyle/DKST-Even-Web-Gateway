@@ -19,7 +19,7 @@ test('truncateToWidth fits within maxWidth with ellipsis', () => {
 });
 
 test('truncateListItem enforces Even firmware 63-byte UTF-8 limit on Korean titles', () => {
-  const longKorean = '공지 운영 관련 법적 분쟁에 대해 말씀드립니다 다모앙 운영팀 안내';
+  const longKorean = '오늘의 주요 기술 뉴스와 소프트웨어 업데이트 소식을 정리해 드립니다';
   assert.ok(utf8ByteLength(longKorean) > LIST_ITEM_MAX_UTF8_BYTES);
   const out = truncateListItem(longKorean);
   assert.ok(out.endsWith('...'));

@@ -184,6 +184,7 @@ function fillSiteForm(site) {
   $('site-list-sel').value = site?.listSelector || '';
   $('site-title-sel').value = site?.titleSelector || '';
   $('site-content-sel').value = site?.contentSelector || '';
+  $('site-exclude-keywords').value = site?.excludeKeywords || '';
   $('site-enabled').checked = site ? !!site.enabled : true;
   $('btn-delete-site').hidden = !site?.id;
   hideDeleteConfirm();
@@ -205,6 +206,7 @@ function readSiteForm() {
     listSelector: $('site-list-sel').value.trim(),
     titleSelector: $('site-title-sel').value.trim(),
     contentSelector: $('site-content-sel').value.trim(),
+    excludeKeywords: $('site-exclude-keywords').value.trim(),
     enabled: $('site-enabled').checked,
   };
 }

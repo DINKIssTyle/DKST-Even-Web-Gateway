@@ -98,7 +98,32 @@ CREATE TABLE IF NOT EXISTS config (
 	value TEXT NOT NULL
 );
 `
-	_, err := s.db.Exec(schema)
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	return s.ensureColumn("sites", "exclude_keywords", "TEXT NOT NULL DEFAULT ''")
+}
+
+func (s *Store) ensureColumn(table, column, colDef string) error {
+	rows, err := s.db.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	_, err = s.db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, colDef))
 	return err
 }
 
@@ -134,6 +159,7 @@ func normalizeSite(site *Site) {
 	site.ListSelector = strings.TrimSpace(site.ListSelector)
 	site.TitleSelector = strings.TrimSpace(site.TitleSelector)
 	site.ContentSelector = strings.TrimSpace(site.ContentSelector)
+	site.ExcludeKeywords = strings.TrimSpace(site.ExcludeKeywords)
 }
 
 func validateSiteURL(raw string) error {
@@ -170,10 +196,10 @@ func (s *Store) CreateSite(site Site) (Site, error) {
 		enabled = 1
 	}
 	res, err := s.db.Exec(`
-		INSERT INTO sites (name, url, kind, render_mode, list_selector, title_selector, content_selector, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
+		INSERT INTO sites (name, url, kind, render_mode, list_selector, title_selector, content_selector, exclude_keywords, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
 		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
-		site.ListSelector, site.TitleSelector, site.ContentSelector,
+		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
 		site.RefreshIntervalMin, site.MaxArticles, enabled, site.SortOrder, now, now,
 	)
 	if err != nil {
@@ -203,20 +229,83 @@ func (s *Store) UpdateSite(site Site) (Site, error) {
 	}
 	_, err := s.db.Exec(`
 		UPDATE sites
-		SET name=?, url=?, kind=?, render_mode=?, list_selector=?, title_selector=?, content_selector=?,
+		SET name=?, url=?, kind=?, render_mode=?, list_selector=?, title_selector=?, content_selector=?, exclude_keywords=?,
 		    refresh_interval_min=?, max_articles=?, enabled=?,
 		    sort_order = CASE WHEN ? > 0 THEN ? ELSE sort_order END,
 		    updated_at=?
 		WHERE id=?`,
 		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
-		site.ListSelector, site.TitleSelector, site.ContentSelector,
+		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
 		site.RefreshIntervalMin, site.MaxArticles, enabled,
 		site.SortOrder, site.SortOrder, nowISO(), site.ID,
 	)
 	if err != nil {
 		return Site{}, err
 	}
+	if site.ExcludeKeywords != "" {
+		_ = s.DeleteArticlesMatchingKeywords(site.ID, site.ExcludeKeywords)
+	}
 	return s.GetSite(site.ID)
+}
+
+// ParseExcludeKeywords splits comma-separated keywords into normalized lowercase terms.
+func ParseExcludeKeywords(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		kw := strings.ToLower(strings.TrimSpace(p))
+		if kw != "" {
+			out = append(out, kw)
+		}
+	}
+	return out
+}
+
+// TitleMatchesExcludeKeywords returns true if title contains any comma-separated keyword (case-insensitive).
+func TitleMatchesExcludeKeywords(title string, keywords []string) bool {
+	if len(keywords) == 0 {
+		return false
+	}
+	lower := strings.ToLower(title)
+	for _, kw := range keywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// DeleteArticlesMatchingKeywords removes already-cached articles whose title matches any excluded keyword.
+func (s *Store) DeleteArticlesMatchingKeywords(siteID int64, rawKeywords string) error {
+	keywords := ParseExcludeKeywords(rawKeywords)
+	if len(keywords) == 0 {
+		return nil
+	}
+	rows, err := s.db.Query(`SELECT id, title FROM articles WHERE site_id = ?`, siteID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var toDelete []int64
+	for rows.Next() {
+		var id int64
+		var title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return err
+		}
+		if TitleMatchesExcludeKeywords(title, keywords) {
+			toDelete = append(toDelete, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range toDelete {
+		if _, err := s.db.Exec(`DELETE FROM articles WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) MoveSite(id int64, direction string) ([]Site, error) {
@@ -278,7 +367,7 @@ func (s *Store) UpdateSiteFetchStatus(id int64, fetchedAt string, lastError stri
 
 func (s *Store) GetSite(id int64) (Site, error) {
 	row := s.db.QueryRow(`
-		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector,
+		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
 		       COUNT(a.id) AS article_count,
@@ -292,7 +381,7 @@ func (s *Store) GetSite(id int64) (Site, error) {
 
 func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 	query := `
-		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector,
+		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
 		       COUNT(a.id) AS article_count,
@@ -331,7 +420,7 @@ func scanSite(row rowScanner) (Site, error) {
 	var enabled int
 	err := row.Scan(
 		&site.ID, &site.Name, &site.URL, &kind, &renderMode,
-		&site.ListSelector, &site.TitleSelector, &site.ContentSelector,
+		&site.ListSelector, &site.TitleSelector, &site.ContentSelector, &site.ExcludeKeywords,
 		&site.RefreshIntervalMin, &site.MaxArticles, &enabled, &site.SortOrder,
 		&site.LastFetchedAt, &site.LastError, &site.CreatedAt, &site.UpdatedAt,
 		&site.ArticleCount, &site.UnreadCount,

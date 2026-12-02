@@ -133,8 +133,13 @@
             </label>
           </div>
           <label>
-            Content CSS Selector (optional)
-            <input id="site-content-sel" type="text" placeholder="e.g. article.post-content (blank = Readability)" />
+            Content CSS Selector (optional, comma-separated)
+            <input id="site-content-sel" type="text"
+              placeholder="e.g. article.post-content, .comment-item (blank = Readability)" />
+          </label>
+          <label>
+            Exclude Title Keywords (optional, comma-separated)
+            <input id="site-exclude-keywords" type="text" placeholder="e.g. 공지, 광고" />
           </label>
           <label class="checkbox">
             <input id="site-enabled" type="checkbox" checked />

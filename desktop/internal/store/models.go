@@ -27,6 +27,7 @@ type Site struct {
 	ListSelector       string     `json:"listSelector"`
 	TitleSelector      string     `json:"titleSelector"`
 	ContentSelector    string     `json:"contentSelector"`
+	ExcludeKeywords    string     `json:"excludeKeywords"`
 	RefreshIntervalMin int        `json:"refreshIntervalMin"`
 	MaxArticles        int        `json:"maxArticles"`
 	Enabled            bool       `json:"enabled"`
