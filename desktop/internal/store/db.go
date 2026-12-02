@@ -355,6 +355,54 @@ func (s *Store) MoveSite(id int64, direction string) ([]Site, error) {
 	return s.ListSites(false)
 }
 
+// ReorderSites updates sort_order according to the given ordered site IDs.
+// Any existing site IDs omitted from ids are preserved at the end in their current order.
+func (s *Store) ReorderSites(ids []int64) ([]Site, error) {
+	sites, err := s.ListSites(false)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]Site, len(sites))
+	for _, site := range sites {
+		byID[site.ID] = site
+	}
+
+	ordered := make([]int64, 0, len(sites))
+	seen := make(map[int64]struct{}, len(sites))
+	for _, id := range ids {
+		if _, ok := byID[id]; !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ordered = append(ordered, id)
+	}
+	for _, site := range sites {
+		if _, ok := seen[site.ID]; !ok {
+			ordered = append(ordered, site.ID)
+		}
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := nowISO()
+	for i, id := range ordered {
+		if _, err := tx.Exec(`UPDATE sites SET sort_order = ?, updated_at = ? WHERE id = ?`, i+1, now, id); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.ListSites(false)
+}
+
 func (s *Store) DeleteSite(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM sites WHERE id=?`, id)
 	return err

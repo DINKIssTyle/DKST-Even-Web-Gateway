@@ -116,6 +116,14 @@ function hideDeleteConfirm() {
   if (bar) bar.hidden = true;
 }
 
+let draggedSiteId = null;
+
+function clearDragIndicators(container) {
+  container.querySelectorAll('.list-item').forEach((node) => {
+    node.classList.remove('dragging', 'drag-over-top', 'drag-over-bottom');
+  });
+}
+
 function renderSites() {
   const container = $('site-list');
   const refreshAllBtn = $('btn-refresh-all');
@@ -127,8 +135,9 @@ function renderSites() {
     return;
   }
   container.innerHTML = sites.map((s, idx) => `
-    <div class="list-item ${s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" role="button" tabindex="0">
+    <div class="list-item ${s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" draggable="true" role="button" tabindex="0">
       <div class="list-item-row">
+        <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
         <div class="list-item-main">
           <div class="title">${escapeHtml(s.name)} ${s.enabled ? '' : '<span class="muted">(off)</span>'}</div>
           <div class="meta">
@@ -153,6 +162,55 @@ function renderSites() {
         e.preventDefault();
         selectSite(id);
       }
+    });
+
+    el.addEventListener('dragstart', (e) => {
+      draggedSiteId = id;
+      el.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(id));
+      }
+    });
+
+    el.addEventListener('dragover', (e) => {
+      if (!draggedSiteId || draggedSiteId === id) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const rect = el.getBoundingClientRect();
+      const insertBefore = e.clientY < rect.top + rect.height / 2;
+      el.classList.toggle('drag-over-top', insertBefore);
+      el.classList.toggle('drag-over-bottom', !insertBefore);
+    });
+
+    el.addEventListener('dragleave', () => {
+      el.classList.remove('drag-over-top', 'drag-over-bottom');
+    });
+
+    el.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      const sourceId = draggedSiteId || Number(e.dataTransfer?.getData('text/plain'));
+      const insertBefore = el.classList.contains('drag-over-top');
+      clearDragIndicators(container);
+      draggedSiteId = null;
+      if (!sourceId || sourceId === id || !backend()) return;
+
+      const currentOrder = sites.map((s) => s.id).filter((sid) => sid !== sourceId);
+      const targetIdx = currentOrder.indexOf(id);
+      if (targetIdx < 0) return;
+      currentOrder.splice(insertBefore ? targetIdx : targetIdx + 1, 0, sourceId);
+
+      try {
+        sites = (await backend().ReorderSites(currentOrder)) || sites;
+        renderSites();
+      } catch (err) {
+        showToast(`Reorder failed: ${err}`, 'error');
+      }
+    });
+
+    el.addEventListener('dragend', () => {
+      draggedSiteId = null;
+      clearDragIndicators(container);
     });
   });
 

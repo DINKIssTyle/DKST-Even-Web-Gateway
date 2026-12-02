@@ -36,6 +36,8 @@ export function RefreshAllSites():Promise<scraper.RefreshAllResult>;
 
 export function RefreshSite(arg1:number):Promise<store.Site>;
 
+export function ReorderSites(arg1:Array<number>):Promise<Array<store.Site>>;
+
 export function SaveServerConfig(arg1:store.ServerConfig):Promise<store.ServerConfig>;
 
 export function ShowMainWindow():Promise<void>;

@@ -293,6 +293,13 @@ func (a *App) MoveSite(id int64, direction string) ([]store.Site, error) {
 	return a.store.MoveSite(id, direction)
 }
 
+func (a *App) ReorderSites(ids []int64) ([]store.Site, error) {
+	if a.store == nil {
+		return nil, errAppNotReady
+	}
+	return a.store.ReorderSites(ids)
+}
+
 func (a *App) DeleteSite(id int64) error {
 	if a.store == nil {
 		return errAppNotReady

@@ -66,6 +66,10 @@ export function RefreshSite(arg1) {
   return window['go']['main']['App']['RefreshSite'](arg1);
 }
 
+export function ReorderSites(arg1) {
+  return window['go']['main']['App']['ReorderSites'](arg1);
+}
+
 export function SaveServerConfig(arg1) {
   return window['go']['main']['App']['SaveServerConfig'](arg1);
 }

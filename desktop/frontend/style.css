@@ -135,6 +135,18 @@ input, textarea, select, code, .preview, .logs, .test-result {
 }
 .list-item:hover { background: #f2f2f2; }
 .list-item.active { border-color: #232323; background: #fef99144; }
+.list-item.dragging { opacity: 0.45; }
+.list-item.drag-over-top { box-shadow: inset 0 3px 0 #232323; }
+.list-item.drag-over-bottom { box-shadow: inset 0 -3px 0 #232323; }
+.drag-handle {
+  color: #9a9a9a;
+  font-size: 14px;
+  line-height: 1.2;
+  cursor: grab;
+  padding: 2px 2px 0 0;
+  flex-shrink: 0;
+}
+.list-item:active .drag-handle { cursor: grabbing; }
 .list-item-row {
   display: flex;
   align-items: flex-start;
