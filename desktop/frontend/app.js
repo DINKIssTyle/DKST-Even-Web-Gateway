@@ -704,6 +704,7 @@ $('btn-open-settings').addEventListener('click', async () => {
     $('cfg-allow-private').checked = !!cfg.allowPrivateNetwork;
     $('cfg-autostart').checked = !!cfg.autoStartServer;
     $('cfg-launch-login').checked = !!cfg.launchAtLogin;
+    $('cfg-enable-pwa').checked = !!cfg.enablePwa;
     $('settings-dialog').showModal();
   } catch (err) {
     showToast(`Failed to load settings: ${err}`, 'error');
@@ -740,6 +741,7 @@ $('settings-form').addEventListener('submit', async (e) => {
     allowPrivateNetwork: $('cfg-allow-private').checked,
     autoStartServer: $('cfg-autostart').checked,
     launchAtLogin: $('cfg-launch-login').checked,
+    enablePwa: $('cfg-enable-pwa').checked,
   };
   try {
     const saved = await backend().SaveServerConfig(nextCfg);

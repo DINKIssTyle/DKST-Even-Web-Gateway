@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"dkst-even-web-gateway/internal/scraper"
+	"dkst-even-web-gateway/internal/server/pwa"
 )
 
 const GatewayVersion = "0.1.0"
@@ -22,7 +23,21 @@ func (s *GatewayServer) buildMux() http.Handler {
 	mux.HandleFunc("/api/sites/", s.handleSiteSubroutes)
 	mux.HandleFunc("/api/articles/", s.handleArticleSubroutes)
 	mux.HandleFunc("/api/image", s.handleImageProxy)
+	mux.HandleFunc("/", s.handlePWA)
 	return s.withCORSAndAuth(mux)
+}
+
+func (s *GatewayServer) handlePWA(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	cfg, err := s.store.GetServerConfig()
+	if err != nil || !cfg.EnablePWA {
+		http.NotFound(w, r)
+		return
+	}
+	pwa.Handler().ServeHTTP(w, r)
 }
 
 func (s *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {

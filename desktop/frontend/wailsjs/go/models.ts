@@ -259,6 +259,7 @@ export namespace store {
 	    autoStartServer: boolean;
 	    launchAtLogin: boolean;
 	    idlePauseMinutes: number;
+	    enablePwa: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ServerConfig(source);
@@ -274,6 +275,7 @@ export namespace store {
 	        this.autoStartServer = source["autoStartServer"];
 	        this.launchAtLogin = source["launchAtLogin"];
 	        this.idlePauseMinutes = source["idlePauseMinutes"];
+	        this.enablePwa = source["enablePwa"];
 	    }
 	}
 	export class Site {

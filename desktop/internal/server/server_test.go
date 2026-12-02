@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	_ "image/jpeg"
 	"image/png"
 	"net"
 	"net/http"
@@ -562,5 +563,188 @@ func TestGatewayAIEndpointsAndCancellation(t *testing.T) {
 	bodyStr := rec.Body.String()
 	if !strings.Contains(bodyStr, `"type":"meta"`) || !strings.Contains(bodyStr, `"type":"delta"`) || !strings.Contains(bodyStr, `"type":"done"`) {
 		t.Fatalf("expected meta/delta/done SSE frames, got %s", bodyStr)
+	}
+}
+
+func makeSizedTestPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.Set(0, 0, color.RGBA{R: 80, G: 180, B: 240, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode %dx%d png: %v", w, h, err)
+	}
+	return buf.Bytes()
+}
+
+func TestOptInPWAAndAuthScoping(t *testing.T) {
+	// 1. DefaultServerConfig and fresh Store default EnablePWA to false (opt-in)
+	if store.DefaultServerConfig().EnablePWA {
+		t.Fatalf("expected DefaultServerConfig().EnablePWA to be false")
+	}
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	initialCfg, err := st.GetServerConfig()
+	if err != nil {
+		t.Fatalf("get default config: %v", err)
+	}
+	if initialCfg.EnablePWA {
+		t.Fatalf("expected fresh store EnablePWA to default to false")
+	}
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	handler := gw.Handler()
+
+	// 2. EnablePWA=false -> GET / and GET /manifest.webmanifest return 404
+	for _, p := range []string{"/", "/manifest.webmanifest"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 when EnablePWA=false for %s, got %d", p, rec.Code)
+		}
+	}
+
+	// 3. EnablePWA=true + APIToken set
+	const token = "pwa-secret-token"
+	_, err = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		APIToken:            token,
+		AllowPrivateNetwork: true,
+		EnablePWA:           true,
+	})
+	if err != nil {
+		t.Fatalf("save config with EnablePWA=true: %v", err)
+	}
+
+	// GET / -> 200 HTML without token
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET / without token, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("expected text/html for GET /, got %q", ct)
+	}
+
+	// GET /manifest.webmanifest -> 200 JSON without token
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET /manifest.webmanifest without token, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "json") {
+		t.Fatalf("expected json Content-Type for manifest, got %q", ct)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("manifest.webmanifest is not valid JSON: %v", err)
+	}
+
+	// GET /sw.js -> 200 JS without token
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/sw.js", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET /sw.js without token, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("expected javascript Content-Type for sw.js, got %q", ct)
+	}
+
+	// GET /api/sites without token -> 401
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/sites", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for GET /api/sites without token, got %d", rec.Code)
+	}
+
+	// GET /api/sites with Bearer token -> 200
+	req := httptest.NewRequest(http.MethodGet, "/api/sites", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for GET /api/sites with Bearer token, got %d", rec.Code)
+	}
+}
+
+func TestImageProxyResolutionBounds(t *testing.T) {
+	largePNG := makeSizedTestPNG(t, 1600, 1600)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(largePNG)
+	}))
+	defer upstream.Close()
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	_, err = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		AllowPrivateNetwork: true,
+	})
+	if err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	handler := gw.Handler()
+
+	imgURL := url.QueryEscape(upstream.URL + "/large.png")
+
+	// 1. Omitted w/h -> stays <= 288x144
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/image?url="+imgURL, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for default image proxy, got %d", rec.Code)
+	}
+	img, _, err := image.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode default proxy image: %v", err)
+	}
+	b := img.Bounds()
+	if b.Dx() > 288 || b.Dy() > 144 {
+		t.Fatalf("expected default image <= 288x144, got %dx%d", b.Dx(), b.Dy())
+	}
+
+	// 2. w=800&h=800 -> preserves higher resolution (800x800)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/image?url="+imgURL+"&w=800&h=800", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for 800x800 image proxy, got %d", rec.Code)
+	}
+	img, _, err = image.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode 800x800 proxy image: %v", err)
+	}
+	b = img.Bounds()
+	if b.Dx() != 800 || b.Dy() != 800 {
+		t.Fatalf("expected 800x800 image, got %dx%d", b.Dx(), b.Dy())
+	}
+
+	// 3. w=2000&h=2000 -> capped at 1200x1200
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/image?url="+imgURL+"&w=2000&h=2000", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for 2000x2000 image proxy, got %d", rec.Code)
+	}
+	img, _, err = image.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode capped proxy image: %v", err)
+	}
+	b = img.Bounds()
+	if b.Dx() != 1200 || b.Dy() != 1200 {
+		t.Fatalf("expected image capped at 1200x1200, got %dx%d", b.Dx(), b.Dy())
 	}
 }

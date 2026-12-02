@@ -113,6 +113,7 @@ type ServerConfig struct {
 	AutoStartServer     bool   `json:"autoStartServer"`
 	LaunchAtLogin       bool   `json:"launchAtLogin"`
 	IdlePauseMinutes    int    `json:"idlePauseMinutes"`
+	EnablePWA           bool   `json:"enablePwa"`
 }
 
 func DefaultServerConfig() ServerConfig {
@@ -125,5 +126,6 @@ func DefaultServerConfig() ServerConfig {
 		AutoStartServer:     true,
 		LaunchAtLogin:       false,
 		IdlePauseMinutes:    10,
+		EnablePWA:           false,
 	}
 }

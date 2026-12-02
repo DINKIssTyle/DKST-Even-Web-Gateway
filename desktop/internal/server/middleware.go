@@ -30,27 +30,29 @@ func (s *GatewayServer) withCORSAndAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		cfg, err := s.store.GetServerConfig()
-		if err == nil && strings.TrimSpace(cfg.APIToken) != "" {
-			// Allow token via Authorization: Bearer <token> or ?token= (for <img> / image proxy)
-			expected := strings.TrimSpace(cfg.APIToken)
-			provided := ""
-			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-			if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
-				provided = strings.TrimSpace(authHeader[7:])
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			cfg, err := s.store.GetServerConfig()
+			if err == nil && strings.TrimSpace(cfg.APIToken) != "" {
+				// Allow token via Authorization: Bearer <token> or ?token= (for <img> / image proxy)
+				expected := strings.TrimSpace(cfg.APIToken)
+				provided := ""
+				authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+				if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+					provided = strings.TrimSpace(authHeader[7:])
+				}
+				if provided == "" {
+					provided = strings.TrimSpace(r.URL.Query().Get("token"))
+				}
+				if subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+					writeError(w, http.StatusUnauthorized, "invalid or missing API token")
+					return
+				}
 			}
-			if provided == "" {
-				provided = strings.TrimSpace(r.URL.Query().Get("token"))
-			}
-			if subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
-				writeError(w, http.StatusUnauthorized, "invalid or missing API token")
-				return
-			}
-		}
 
-		if s.scraper != nil {
-			if wokeUp := s.scraper.TouchClientActivity(); wokeUp {
-				go s.scraper.TriggerDueRefreshIfActive()
+			if s.scraper != nil {
+				if wokeUp := s.scraper.TouchClientActivity(); wokeUp {
+					go s.scraper.TriggerDueRefreshIfActive()
+				}
 			}
 		}
 

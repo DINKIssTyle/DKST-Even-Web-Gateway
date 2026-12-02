@@ -15,6 +15,7 @@ import (
 const (
 	DefaultMaxImageWidth  = 288
 	DefaultMaxImageHeight = 144
+	MaxAllowedImageDim    = 1200
 )
 
 // DownscaleImage decodes JPEG/PNG/GIF/WebP and downscales it proportionally to fit within
@@ -24,11 +25,15 @@ func DownscaleImage(body []byte, contentType string, maxW, maxH int) ([]byte, st
 	if len(body) == 0 {
 		return body, contentType
 	}
-	if maxW <= 0 || maxW > DefaultMaxImageWidth {
+	if maxW <= 0 {
 		maxW = DefaultMaxImageWidth
+	} else if maxW > MaxAllowedImageDim {
+		maxW = MaxAllowedImageDim
 	}
-	if maxH <= 0 || maxH > DefaultMaxImageHeight {
+	if maxH <= 0 {
 		maxH = DefaultMaxImageHeight
+	} else if maxH > MaxAllowedImageDim {
+		maxH = MaxAllowedImageDim
 	}
 
 	src, _, err := image.Decode(bytes.NewReader(body))
