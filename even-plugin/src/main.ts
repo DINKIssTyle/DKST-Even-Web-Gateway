@@ -223,6 +223,7 @@ function handleBackOrExit(forceForeground = false): boolean {
   stopAutoScroll();
   cancelNavRequest();
   nav.loading = false;
+  nav.refreshing = false;
   nav.message = '';
   const wasReader = nav.screen === 'reader';
   const wentBack = nav.goBack();
@@ -303,8 +304,9 @@ async function handleListLongPress(listIndex: number) {
 async function refreshSingleSiteFromList(siteId: number, siteName: string) {
   const { gen, signal } = beginNavRequest();
   nav.loading = true;
+  nav.refreshing = true;
   nav.message = '';
-  serverMessage = `${siteName}: ${t(settings.language, 'statusLoading')}`;
+  serverMessage = `${siteName}: ${t(settings.language, 'statusRefreshing')}`;
   syncGlasses();
   syncStatusAndPreview();
   try {
@@ -323,6 +325,7 @@ async function refreshSingleSiteFromList(siteId: number, siteName: string) {
   } finally {
     if (gen === navGeneration) {
       nav.loading = false;
+      nav.refreshing = false;
       syncGlasses();
       syncStatusAndPreview();
     }
@@ -334,8 +337,9 @@ async function refreshCurrentSiteArticles() {
   const siteId = nav.selectedSite.id;
   const { gen, signal } = beginNavRequest();
   nav.loading = true;
+  nav.refreshing = true;
   nav.message = '';
-  serverMessage = `${nav.selectedSite.name}: ${t(settings.language, 'statusLoading')}`;
+  serverMessage = `${nav.selectedSite.name}: ${t(settings.language, 'statusRefreshing')}`;
   syncGlasses();
   syncStatusAndPreview();
   try {
@@ -352,19 +356,21 @@ async function refreshCurrentSiteArticles() {
   } finally {
     if (gen === navGeneration) {
       nav.loading = false;
+      nav.refreshing = false;
       syncGlasses();
       syncStatusAndPreview();
     }
   }
 }
 
-async function loadSites() {
+async function loadSites(isRefresh = false) {
   if (!settings.serverUrl) return;
   const { gen, signal } = beginNavRequest();
   cancelArticlePhoto(true);
   nav.loading = true;
+  nav.refreshing = isRefresh;
   nav.message = '';
-  serverMessage = t(settings.language, 'statusLoading');
+  serverMessage = t(settings.language, isRefresh ? 'statusRefreshing' : 'statusLoading');
   syncGlasses();
   syncStatusAndPreview();
   try {
@@ -382,6 +388,7 @@ async function loadSites() {
   } finally {
     if (gen === navGeneration) {
       nav.loading = false;
+      nav.refreshing = false;
       syncGlasses();
       syncStatusAndPreview();
     }
@@ -527,15 +534,17 @@ function buildFrame(): GlassesFrame {
   const time = currentTimeStr();
   const battery = batteryStr();
 
+  const busyLabel = t(lang, nav.refreshing ? 'statusRefreshing' : 'statusLoading');
+
   if (nav.screen === 'sites') {
-    const emptyLabel = nav.loading ? t(lang, 'statusLoading') : nav.message || t(lang, 'noSites');
+    const emptyLabel = nav.loading ? busyLabel : nav.message || t(lang, 'noSites');
     const headerLeft = nav.loading
-      ? t(lang, 'statusLoading')
+      ? busyLabel
       : nav.message
         ? nav.message
         : `${t(lang, 'sitesHeader')} (${nav.sites.length})`;
     listEntries = nav.buildSiteListEntries(t(lang, 'prevPage'), t(lang, 'nextPage'), emptyLabel, t(lang, 'helpMenu'));
-    const stateTag = nav.sites.length === 0 ? `:${nav.loading ? 'loading' : nav.message || 'empty'}` : '';
+    const stateTag = nav.sites.length === 0 ? `:${nav.loading ? (nav.refreshing ? 'refreshing' : 'loading') : nav.message || 'empty'}` : '';
     return {
       mode: 'sites',
       headerLeft,
@@ -554,14 +563,14 @@ function buildFrame(): GlassesFrame {
   }
 
   if (nav.screen === 'articles') {
-    const emptyLabel = nav.loading ? t(lang, 'statusLoading') : nav.message || t(lang, 'noArticles');
+    const emptyLabel = nav.loading ? busyLabel : nav.message || t(lang, 'noArticles');
     const headerLeft = nav.loading
-      ? t(lang, 'statusLoading')
+      ? busyLabel
       : nav.message
         ? nav.message
         : nav.selectedSite?.name || t(lang, 'sitesHeader');
     listEntries = nav.buildArticleListEntries(t(lang, 'prevPage'), t(lang, 'nextPage'), emptyLabel);
-    const stateTag = nav.articles.length === 0 ? `:${nav.loading ? 'loading' : nav.message || 'empty'}` : '';
+    const stateTag = nav.articles.length === 0 ? `:${nav.loading ? (nav.refreshing ? 'refreshing' : 'loading') : nav.message || 'empty'}` : '';
     return {
       mode: 'articles',
       headerLeft,
@@ -789,24 +798,9 @@ function mountUI() {
 
   root.querySelector('#btn-refresh')?.addEventListener('click', async () => {
     if (nav.screen === 'articles' && nav.selectedSite) {
-      nav.loading = true;
-      nav.message = '';
-      syncGlasses();
-      syncStatusAndPreview();
-      try {
-        const res = await api.refreshSite(nav.selectedSite.id);
-        nav.enterSite(res.site, res.articles);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        serverMessage = msg;
-        nav.message = msg;
-      } finally {
-        nav.loading = false;
-        syncGlasses();
-        syncStatusAndPreview();
-      }
+      await refreshCurrentSiteArticles();
     } else {
-      await loadSites();
+      await loadSites(true);
     }
     glasses.forceResync();
   });
@@ -962,11 +956,15 @@ function syncStatusAndPreview() {
   const topRight = document.getElementById('hud-top-right');
   if (topRight) topRight.textContent = `${frame.time} | ${frame.battery}`;
 
+  const inlineImgHtml =
+    frame.mode === 'reader' && !frame.coverOnly && frame.showImages && currentPhotoPreviewUrl
+      ? `<div class="hud-reader-inline-img"><img src="${currentPhotoPreviewUrl}" alt="photo" /></div>`
+      : '';
   const hudMarkup =
     frame.mode === 'reader'
       ? frame.coverOnly
         ? `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div><div class="hud-reader-cover">${currentPhotoPreviewUrl ? `<img src="${currentPhotoPreviewUrl}" alt="cover" />` : '<span>[IMAGE]</span>'}</div>`
-        : `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div><div class="hud-reader-body">${escapeHtml(frame.body || '')}</div>`
+        : `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div>${inlineImgHtml}<div class="hud-reader-body">${escapeHtml(frame.body || '')}</div>`
       : `<div class="hud-list">${(frame.listItems || [])
           .map((item, idx) => `<button class="hud-list-item" data-hud-idx="${idx}">${escapeHtml(item)}</button>`)
           .join('')}</div>`;

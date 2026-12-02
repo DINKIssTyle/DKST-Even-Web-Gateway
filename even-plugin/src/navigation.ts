@@ -40,6 +40,7 @@ export class NavigationState {
   lineOffset = 0;
   autoScrolling = false;
   loading = false;
+  refreshing = false;
   message = '';
 
   setSites(sites: GatewaySite[]) {

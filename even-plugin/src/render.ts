@@ -9,17 +9,21 @@ export const TITLE_MAX_WIDTH = VIEW_WIDTH - 52;
 export const BODY_Y = HEADER_HEIGHT + TITLE_HEIGHT + 4;
 export const MAX_BODY_LINES = Math.floor((VIEW_HEIGHT - BODY_Y) / NATIVE_LINE_HEIGHT);
 
-export function photoGeometry(visibleLines: number, scale: ImageScale) {
+export function photoGeometry(_visibleLines: number, scale: ImageScale) {
   const width = Math.round((160 * scale) / 100);
   const height = Math.round((96 * scale) / 100);
-  const maxY = VIEW_HEIGHT - height;
-  const preferredY = BODY_Y + visibleLines * NATIVE_LINE_HEIGHT + 6;
   return {
-    x: VIEW_WIDTH - width,
-    y: Math.min(maxY, preferredY),
+    x: Math.floor((VIEW_WIDTH - width) / 2),
+    y: BODY_Y,
     width,
     height,
   };
+}
+
+export function inlineBodyY(showPhoto: boolean, scale: ImageScale): number {
+  if (!showPhoto) return BODY_Y;
+  const height = Math.round((96 * scale) / 100);
+  return BODY_Y + height + 6;
 }
 
 /** Centered large photo geometry for cover-only first page (SDK max 288x144). */

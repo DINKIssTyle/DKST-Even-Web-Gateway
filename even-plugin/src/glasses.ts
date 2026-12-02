@@ -16,7 +16,7 @@ import { brightnessToRatio, type Brightness, type ImageScale } from './appearanc
 import { NATIVE_LINE_HEIGHT, truncateListItem, truncateToWidth } from './display-lines.ts';
 import { buildHeaderLayout, HEADER_HEIGHT } from './hud-status.ts';
 import { nativeTimers } from './native-timers.ts';
-import { BODY_Y, coverPhotoGeometry, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
+import { BODY_Y, coverPhotoGeometry, inlineBodyY, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
 import type { ScreenMode } from './navigation.ts';
 
 export interface GlassesFrame {
@@ -446,14 +446,15 @@ export class GlassesDisplay {
       }).toJson(),
     ];
     if (!coverMode) {
+      const bodyY = inlineBodyY(frame.showImages, frame.imageScale);
       textObjects.push(
         new TextContainerProperty({
           containerID: 2,
           containerName: 'gw-body',
           xPosition: 0,
-          yPosition: BODY_Y,
+          yPosition: bodyY,
           width: VIEW_WIDTH,
-          height: Math.min(VIEW_HEIGHT - BODY_Y, frame.visibleLines * NATIVE_LINE_HEIGHT),
+          height: Math.min(VIEW_HEIGHT - bodyY, frame.visibleLines * NATIVE_LINE_HEIGHT),
           paddingLength: 0,
           borderWidth: 0,
           content: frame.body || ' ',

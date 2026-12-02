@@ -256,6 +256,19 @@ input, select, textarea {
   filter: sepia(100%) hue-rotate(70deg) saturate(300%);
 }
 
+.hud-reader-inline-img {
+  display: flex;
+  justify-content: center;
+  margin: 2px 0 4px;
+}
+
+.hud-reader-inline-img img {
+  max-height: 54px;
+  max-width: 55%;
+  object-fit: contain;
+  filter: sepia(100%) hue-rotate(70deg) saturate(300%);
+}
+
 .hint {
   font-size: 12px;
   color: var(--muted);
