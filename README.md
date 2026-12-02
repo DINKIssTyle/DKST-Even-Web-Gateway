@@ -1,5 +1,10 @@
 # DKST-Even-Web-Gateway
 
+<div align="center"><img src="docs/demo.webp" alt="Demo image" width="650"><br><br></div>
+
+<div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
+<div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
+
 데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지)를 등록하면, **Even Realities 안경 플러그인(EHPK)**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 안경에서 탐색하고 읽을 수 있는 시스템입니다.
 
 ## 구성
