@@ -97,6 +97,20 @@ CREATE TABLE IF NOT EXISTS config (
 	key TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS proxy_routes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	slug TEXT NOT NULL UNIQUE,
+	target_url TEXT NOT NULL,
+	methods TEXT NOT NULL DEFAULT 'GET',
+	cache_ttl_sec INTEGER NOT NULL DEFAULT 0,
+	min_interval_ms INTEGER NOT NULL DEFAULT 0,
+	custom_headers TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
@@ -818,4 +832,167 @@ func (s *Store) UpdateSiteAIPrompts(id int64, titlePrompt string, contentPrompt 
 		return Site{}, err
 	}
 	return s.GetSite(id)
+}
+
+func normalizeProxySlug(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	raw = strings.Trim(raw, "/")
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else if r == ' ' {
+			b.WriteByte('-')
+		}
+	}
+	return strings.Trim(b.String(), "-_")
+}
+
+func normalizeProxyRoute(r *ProxyRoute) error {
+	r.Name = strings.TrimSpace(r.Name)
+	r.Slug = normalizeProxySlug(r.Slug)
+	if r.Slug == "" && r.Name != "" {
+		r.Slug = normalizeProxySlug(r.Name)
+	}
+	r.TargetURL = strings.TrimSpace(r.TargetURL)
+	r.CustomHeaders = strings.TrimSpace(r.CustomHeaders)
+	if r.Name == "" {
+		return errors.New("proxy name is required")
+	}
+	if r.Slug == "" {
+		return errors.New("short path (slug) is required (a-z, 0-9, -, _)")
+	}
+	if err := validateSiteURL(r.TargetURL); err != nil {
+		return fmt.Errorf("invalid target URL: %w", err)
+	}
+	m := strings.ToUpper(strings.TrimSpace(r.Methods))
+	switch m {
+	case "GET", "GET,POST", "ALL":
+		r.Methods = m
+	default:
+		r.Methods = "GET"
+	}
+	if r.CacheTTLSec < 0 {
+		r.CacheTTLSec = 0
+	}
+	if r.CacheTTLSec > 3600 {
+		r.CacheTTLSec = 3600
+	}
+	if r.MinIntervalMs < 0 {
+		r.MinIntervalMs = 0
+	}
+	if r.MinIntervalMs > 60000 {
+		r.MinIntervalMs = 60000
+	}
+	return nil
+}
+
+func scanProxyRoute(row rowScanner) (ProxyRoute, error) {
+	var r ProxyRoute
+	var enabled int
+	err := row.Scan(
+		&r.ID, &r.Name, &r.Slug, &r.TargetURL, &r.Methods,
+		&r.CacheTTLSec, &r.MinIntervalMs, &r.CustomHeaders,
+		&enabled, &r.CreatedAt, &r.UpdatedAt,
+	)
+	if err != nil {
+		return ProxyRoute{}, err
+	}
+	r.Enabled = enabled != 0
+	return r, nil
+}
+
+func (s *Store) ListProxyRoutes() ([]ProxyRoute, error) {
+	rows, err := s.db.Query(`
+		SELECT id, name, slug, target_url, methods, cache_ttl_sec, min_interval_ms, custom_headers, enabled, created_at, updated_at
+		FROM proxy_routes
+		ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ProxyRoute, 0)
+	for rows.Next() {
+		r, err := scanProxyRoute(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetProxyRoute(id int64) (ProxyRoute, error) {
+	row := s.db.QueryRow(`
+		SELECT id, name, slug, target_url, methods, cache_ttl_sec, min_interval_ms, custom_headers, enabled, created_at, updated_at
+		FROM proxy_routes
+		WHERE id = ?`, id)
+	return scanProxyRoute(row)
+}
+
+func (s *Store) GetProxyRouteBySlug(slug string) (ProxyRoute, error) {
+	slug = normalizeProxySlug(slug)
+	row := s.db.QueryRow(`
+		SELECT id, name, slug, target_url, methods, cache_ttl_sec, min_interval_ms, custom_headers, enabled, created_at, updated_at
+		FROM proxy_routes
+		WHERE slug = ?`, slug)
+	return scanProxyRoute(row)
+}
+
+func (s *Store) CreateProxyRoute(route ProxyRoute) (ProxyRoute, error) {
+	if err := normalizeProxyRoute(&route); err != nil {
+		return ProxyRoute{}, err
+	}
+	now := nowISO()
+	enabled := 0
+	if route.Enabled {
+		enabled = 1
+	}
+	res, err := s.db.Exec(`
+		INSERT INTO proxy_routes (name, slug, target_url, methods, cache_ttl_sec, min_interval_ms, custom_headers, enabled, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		route.Name, route.Slug, route.TargetURL, route.Methods,
+		route.CacheTTLSec, route.MinIntervalMs, route.CustomHeaders,
+		enabled, now, now,
+	)
+	if err != nil {
+		return ProxyRoute{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return ProxyRoute{}, err
+	}
+	return s.GetProxyRoute(id)
+}
+
+func (s *Store) UpdateProxyRoute(route ProxyRoute) (ProxyRoute, error) {
+	if route.ID <= 0 {
+		return ProxyRoute{}, errors.New("invalid proxy route id")
+	}
+	if err := normalizeProxyRoute(&route); err != nil {
+		return ProxyRoute{}, err
+	}
+	enabled := 0
+	if route.Enabled {
+		enabled = 1
+	}
+	_, err := s.db.Exec(`
+		UPDATE proxy_routes
+		SET name = ?, slug = ?, target_url = ?, methods = ?,
+		    cache_ttl_sec = ?, min_interval_ms = ?, custom_headers = ?,
+		    enabled = ?, updated_at = ?
+		WHERE id = ?`,
+		route.Name, route.Slug, route.TargetURL, route.Methods,
+		route.CacheTTLSec, route.MinIntervalMs, route.CustomHeaders,
+		enabled, nowISO(), route.ID,
+	)
+	if err != nil {
+		return ProxyRoute{}, err
+	}
+	return s.GetProxyRoute(route.ID)
+}
+
+func (s *Store) DeleteProxyRoute(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM proxy_routes WHERE id = ?`, id)
+	return err
 }

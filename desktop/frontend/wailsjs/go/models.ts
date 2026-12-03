@@ -250,6 +250,38 @@ export namespace store {
 	        this.isRead = source["isRead"];
 	    }
 	}
+	export class ProxyRoute {
+	    id: number;
+	    name: string;
+	    slug: string;
+	    targetUrl: string;
+	    methods: string;
+	    cacheTtlSec: number;
+	    minIntervalMs: number;
+	    customHeaders: string;
+	    enabled: boolean;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyRoute(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.slug = source["slug"];
+	        this.targetUrl = source["targetUrl"];
+	        this.methods = source["methods"];
+	        this.cacheTtlSec = source["cacheTtlSec"];
+	        this.minIntervalMs = source["minIntervalMs"];
+	        this.customHeaders = source["customHeaders"];
+	        this.enabled = source["enabled"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
 	export class ServerConfig {
 	    host: string;
 	    port: number;

@@ -54,10 +54,9 @@
   <main class="workspace">
     <aside class="panel sites-panel">
       <div class="panel-head">
-        <h2>Sites</h2>
+        <h2>Sources</h2>
         <div class="head-actions">
-          <button id="btn-refresh-all" class="btn small" title="Refresh all enabled sites">Refresh All</button>
-          <button id="btn-new-site" class="btn small primary">+ Add Site</button>
+          <button id="btn-add-menu" class="btn small primary btn-plus" title="Add Site or CORS Proxy" aria-label="Add">+</button>
         </div>
       </div>
       <div id="site-list" class="list"></div>
@@ -65,9 +64,10 @@
 
     <section class="panel editor-panel">
       <div class="tabs">
-        <button class="tab active" data-tab="articles">Articles &amp; Preview</button>
-        <button class="tab" data-tab="edit">Site Settings / Parser</button>
-        <button class="tab" data-tab="site-ai">AI</button>
+        <button class="tab active" data-tab="articles" data-mode="site">Articles &amp; Preview</button>
+        <button class="tab" data-tab="edit" data-mode="site">Site Settings / Parser</button>
+        <button class="tab" data-tab="site-ai" data-mode="site">AI</button>
+        <button class="tab" data-tab="proxy" data-mode="proxy" hidden>CORS Proxy</button>
         <button class="tab" data-tab="logs">Server Logs</button>
       </div>
 
@@ -185,6 +185,92 @@
         </form>
       </div>
 
+      <div id="tab-proxy" class="tab-body">
+        <form id="proxy-form" class="form">
+          <input type="hidden" id="proxy-id" />
+          <div class="row">
+            <label>
+              Quick Preset (optional)
+              <select id="proxy-preset">
+                <option value="">Custom</option>
+                <option value="dkst-aircraft">DKST Aircraft (adsb.fi)</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="proxy-url-box" class="proxy-url-box" hidden>
+            <div class="proxy-url-head">
+              <span class="label">Proxy Endpoint</span>
+              <code id="proxy-path-preview">/api/proxy/</code>
+            </div>
+            <div class="proxy-copy-actions">
+              <button type="button" id="btn-copy-proxy-lan" class="btn small">Copy LAN URL</button>
+              <button type="button" id="btn-copy-proxy-tunnel" class="btn small">Copy Tunnel URL</button>
+            </div>
+            <div class="muted" style="font-size:11px;">Includes your main API Token automatically when configured.</div>
+          </div>
+
+          <div class="row">
+            <label>
+              Name
+              <input id="proxy-name" type="text" placeholder="e.g. DKST Aircraft" required />
+            </label>
+            <label>
+              Short Path (a-z, 0-9, -, _)
+              <input id="proxy-slug" type="text" placeholder="e.g. aircraft" required />
+            </label>
+          </div>
+          <label>
+            Target URL (base URL or template with {param})
+            <input id="proxy-target-url" type="url" placeholder="e.g. https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{radius}" required />
+          </label>
+
+          <details class="advanced-box">
+            <summary>Advanced Options (optional)</summary>
+            <div class="advanced-body">
+              <div class="row">
+                <label>
+                  Allowed Methods
+                  <select id="proxy-methods">
+                    <option value="GET">GET only</option>
+                    <option value="GET,POST">GET, POST</option>
+                    <option value="ALL">ALL (GET/POST/PUT/PATCH/DELETE)</option>
+                  </select>
+                </label>
+                <label>
+                  Cache (sec)
+                  <input id="proxy-cache-ttl" type="number" min="0" max="3600" value="0" />
+                </label>
+                <label>
+                  Rate Limit (ms)
+                  <input id="proxy-min-interval" type="number" min="0" max="60000" value="0" />
+                </label>
+              </div>
+              <label>
+                Custom Headers (one "Header-Name: Value" per line)
+                <textarea id="proxy-headers" rows="3" placeholder="e.g. User-Agent: DKST-Aircraft/0.1"></textarea>
+              </label>
+            </div>
+          </details>
+
+          <label class="checkbox">
+            <input id="proxy-enabled" type="checkbox" checked />
+            Enabled (accept requests at /api/proxy/...)
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Save Proxy</button>
+            <button type="button" id="btn-delete-proxy" class="btn danger" hidden>Delete</button>
+          </div>
+          <div id="proxy-delete-confirm-bar" class="confirm-bar" hidden>
+            <span>Delete this CORS Proxy route?</span>
+            <div class="confirm-actions">
+              <button type="button" id="btn-confirm-delete-proxy" class="btn small danger solid">Confirm Delete</button>
+              <button type="button" id="btn-cancel-delete-proxy" class="btn small">Cancel</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
       <div id="tab-logs" class="tab-body">
         <div class="panel-head">
           <h3>Gateway Activity Logs</h3>
@@ -194,6 +280,23 @@
       </div>
     </section>
   </main>
+
+  <dialog id="add-menu-dialog" class="dialog dialog-picker">
+    <div class="picker-wrap">
+      <button type="button" id="btn-close-add-menu" class="circle-close" aria-label="Close" title="Close (Esc)">×</button>
+      <h3>Add New</h3>
+      <div class="picker-options">
+        <button type="button" id="btn-pick-site" class="picker-card">
+          <div class="picker-title">Site</div>
+          <div class="picker-desc">RSS feed, news board, or web page to read on glasses &amp; PWA</div>
+        </button>
+        <button type="button" id="btn-pick-proxy" class="picker-card">
+          <div class="picker-title">CORS Proxy</div>
+          <div class="picker-desc">Relay an API that blocks browser CORS (e.g. DKST Aircraft)</div>
+        </button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="ai-dialog" class="dialog dialog-wide">
     <form id="ai-form" class="form">

@@ -748,3 +748,68 @@ func TestImageProxyResolutionBounds(t *testing.T) {
 		t.Fatalf("expected image capped at 1200x1200, got %dx%d", b.Dx(), b.Dy())
 	}
 }
+
+func TestGatewayCORSProxyRoute(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("token") != "" {
+			t.Errorf("gateway API token leaked to upstream: %s", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"path":"` + r.URL.Path + `"}`))
+	}))
+	defer upstream.Close()
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	_, _ = st.SaveServerConfig(store.ServerConfig{
+		Host:     "127.0.0.1",
+		Port:     4174,
+		APIToken: "main-secret-token",
+	})
+	_, err = st.CreateProxyRoute(store.ProxyRoute{
+		Name:        "DKST Aircraft",
+		Slug:        "aircraft",
+		TargetURL:   upstream.URL + "/api/v3/lat/{lat}/lon/{lon}/dist/{radius}",
+		Methods:     "GET",
+		CacheTTLSec: 10,
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("create proxy route: %v", err)
+	}
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	handler := gw.Handler()
+
+	// 1. Missing token -> 401
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/proxy/aircraft?lat=37.5665&lon=126.9780&radius=50", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", rec.Code)
+	}
+
+	// 2. Valid ?token= -> 200 with CORS headers and substituted upstream path
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/proxy/aircraft?token=main-secret-token&lat=37.5665&lon=126.9780&radius=50", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid token, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("expected CORS header, got %q", rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if !strings.Contains(rec.Body.String(), "/api/v3/lat/37.5665/lon/126.9780/dist/50") {
+		t.Fatalf("unexpected proxied response: %s", rec.Body.String())
+	}
+
+	// 3. Unknown proxy slug -> 404
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/proxy/unknown?token=main-secret-token", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown slug, got %d", rec.Code)
+	}
+}

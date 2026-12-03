@@ -133,3 +133,17 @@ func DefaultServerConfig() ServerConfig {
 		EnablePWA:           false,
 	}
 }
+
+type ProxyRoute struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Slug          string `json:"slug"`
+	TargetURL     string `json:"targetUrl"`
+	Methods       string `json:"methods"`
+	CacheTTLSec   int    `json:"cacheTtlSec"`
+	MinIntervalMs int    `json:"minIntervalMs"`
+	CustomHeaders string `json:"customHeaders"`
+	Enabled       bool   `json:"enabled"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
+}

@@ -1,9 +1,26 @@
 const backend = () => window.go?.main?.App;
 
 let sites = [];
+let proxyRoutes = [];
 let selectedSiteId = null;
+let selectedProxyId = null;
+let editorMode = 'site';
 let statusState = {};
 let configState = {};
+let proxySlugTouched = false;
+
+const PROXY_PRESETS = {
+  'dkst-aircraft': {
+    name: 'DKST Aircraft',
+    slug: 'aircraft',
+    targetUrl: 'https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{radius}',
+    methods: 'GET',
+    cacheTtlSec: 10,
+    minIntervalMs: 1100,
+    customHeaders: 'User-Agent: DKST-Aircraft/0.1 (personal aircraft viewer)',
+    enabled: true,
+  },
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -49,6 +66,13 @@ async function copyText(val, label) {
   } catch (err) {
     showToast(`Copy failed: ${err}`, 'error');
   }
+}
+
+function setEditorMode(mode) {
+  editorMode = mode === 'proxy' ? 'proxy' : 'site';
+  document.querySelectorAll('.tab[data-mode]').forEach((btn) => {
+    btn.hidden = btn.dataset.mode !== editorMode;
+  });
 }
 
 function setTab(name) {
@@ -102,6 +126,9 @@ function renderStatus(st) {
     tunnelEl.classList.remove('error-text');
     $('btn-copy-tunnel').disabled = true;
   }
+  if (typeof updateProxyUrlBox === 'function' && $('proxy-slug')) {
+    updateProxyUrlBox();
+  }
 }
 
 function renderTokenPreview(cfg) {
@@ -134,35 +161,70 @@ function clearDragIndicators(container) {
 
 function renderSites() {
   const container = $('site-list');
-  const refreshAllBtn = $('btn-refresh-all');
-  if (refreshAllBtn) {
-    refreshAllBtn.disabled = !sites.some((s) => s.enabled);
-  }
-  if (!sites.length) {
-    container.innerHTML = '<p class="muted" style="padding:12px;">No sites registered yet. Click "+ Add Site" to start.</p>';
+  if (!sites.length && !proxyRoutes.length) {
+    container.innerHTML = '<p class="muted" style="padding:12px;">No items registered yet. Click "+" to add a Site or CORS Proxy.</p>';
     return;
   }
-  container.innerHTML = sites.map((s, idx) => `
-    <div class="list-item ${s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" draggable="true" role="button" tabindex="0">
-      <div class="list-item-row">
-        <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
-        <div class="list-item-main">
-          <div class="title">${escapeHtml(s.name)} ${s.enabled ? '' : '<span class="muted">(off)</span>'}</div>
-          <div class="meta">
-            <span>${escapeHtml(s.kind)} · ${s.articleCount} articles</span>
-            <span>${s.renderMode === 'browser' ? 'Chrome' : 'HTTP'}</span>
+
+  let html = '';
+
+  if (sites.length) {
+    const anyEnabled = sites.some((s) => s.enabled);
+    html += `
+      <div class="group-header">
+        <span>Site</span>
+        <span class="group-line"></span>
+        <button type="button" id="btn-refresh-all-sites" class="btn tiny" ${anyEnabled ? '' : 'disabled'}>Refresh All</button>
+      </div>
+    `;
+    html += sites.map((s, idx) => `
+      <div class="list-item ${editorMode === 'site' && s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" draggable="true" role="button" tabindex="0">
+        <div class="list-item-row">
+          <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
+          <div class="list-item-main">
+            <div class="title">${escapeHtml(s.name)} ${s.enabled ? '' : '<span class="muted">(off)</span>'}</div>
+            <div class="meta">
+              <span>${escapeHtml(s.kind)} · ${s.articleCount} articles</span>
+              <span>${s.renderMode === 'browser' ? 'Chrome' : 'HTTP'}</span>
+            </div>
+            ${s.lastError ? `<div class="err">${escapeHtml(s.lastError)}</div>` : ''}
           </div>
-          ${s.lastError ? `<div class="err">${escapeHtml(s.lastError)}</div>` : ''}
-        </div>
-        <div class="reorder-controls">
-          <button type="button" class="reorder-btn" data-move="up" data-id="${s.id}" title="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button>
-          <button type="button" class="reorder-btn" data-move="down" data-id="${s.id}" title="Move down" ${idx === sites.length - 1 ? 'disabled' : ''}>↓</button>
+          <div class="reorder-controls">
+            <button type="button" class="reorder-btn" data-move="up" data-id="${s.id}" title="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="reorder-btn" data-move="down" data-id="${s.id}" title="Move down" ${idx === sites.length - 1 ? 'disabled' : ''}>↓</button>
+          </div>
         </div>
       </div>
-    </div>
-  `).join('');
+    `).join('');
+  }
 
-  container.querySelectorAll('.list-item').forEach((el) => {
+  if (proxyRoutes.length) {
+    html += `
+      <div class="group-header">
+        <span>CORS Proxy</span>
+        <span class="group-line"></span>
+      </div>
+    `;
+    html += proxyRoutes.map((p) => `
+      <div class="list-item ${editorMode === 'proxy' && p.id === selectedProxyId ? 'active' : ''}" data-proxy-id="${p.id}" role="button" tabindex="0">
+        <div class="list-item-row">
+          <div class="list-item-main">
+            <div class="title">${escapeHtml(p.name)} ${p.enabled ? '' : '<span class="muted">(off)</span>'}</div>
+            <div class="meta">
+              <span>/api/proxy/${escapeHtml(p.slug)}</span>
+              <span>${escapeHtml(p.methods || 'GET')}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  container.innerHTML = html;
+
+  $('btn-refresh-all-sites')?.addEventListener('click', refreshAllSites);
+
+  container.querySelectorAll('.list-item[data-id]').forEach((el) => {
     const id = Number(el.dataset.id);
     el.addEventListener('click', () => selectSite(id));
     el.addEventListener('keydown', (e) => {
@@ -219,6 +281,17 @@ function renderSites() {
     el.addEventListener('dragend', () => {
       draggedSiteId = null;
       clearDragIndicators(container);
+    });
+  });
+
+  container.querySelectorAll('.list-item[data-proxy-id]').forEach((el) => {
+    const pid = Number(el.dataset.proxyId);
+    el.addEventListener('click', () => selectProxy(pid));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        selectProxy(pid);
+      }
     });
   });
 
@@ -289,6 +362,11 @@ function readSiteForm() {
 
 async function selectSite(id) {
   selectedSiteId = id;
+  selectedProxyId = null;
+  setEditorMode('site');
+  if (document.querySelector('.tab.active')?.hidden) {
+    setTab('articles');
+  }
   const site = sites.find((s) => s.id === id);
   renderSites();
   fillSiteForm(site);
@@ -302,6 +380,79 @@ async function selectSite(id) {
   } catch (err) {
     showToast(`Failed to load articles: ${err}`, 'error');
   }
+}
+
+function slugifyProxyName(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9_-]/g, '')
+    .replace(/^[-_]+|[-_]+$/g, '');
+}
+
+function buildProxyEndpointUrl(baseUrl, slug) {
+  if (!baseUrl || !slug) return '';
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const token = (configState.apiToken || '').trim();
+  const suffix = token ? `?token=${encodeURIComponent(token)}` : '';
+  return `${cleanBase}/api/proxy/${slug}${suffix}`;
+}
+
+function updateProxyUrlBox() {
+  const slug = slugifyProxyName($('proxy-slug').value);
+  const box = $('proxy-url-box');
+  if (!slug) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  $('proxy-path-preview').textContent = `/api/proxy/${slug}`;
+  const lanBase = statusState.lanUrls?.[0] || statusState.localUrl || '';
+  const tunnelBase = statusState.tunnelUrl || '';
+  $('btn-copy-proxy-lan').disabled = !lanBase;
+  $('btn-copy-proxy-tunnel').disabled = !tunnelBase;
+}
+
+function fillProxyForm(route) {
+  proxySlugTouched = Boolean(route?.id);
+  $('proxy-id').value = route?.id || '';
+  $('proxy-preset').value = '';
+  $('proxy-name').value = route?.name || '';
+  $('proxy-slug').value = route?.slug || '';
+  $('proxy-target-url').value = route?.targetUrl || '';
+  $('proxy-methods').value = route?.methods || 'GET';
+  $('proxy-cache-ttl').value = route?.cacheTtlSec ?? 0;
+  $('proxy-min-interval').value = route?.minIntervalMs ?? 0;
+  $('proxy-headers').value = route?.customHeaders || '';
+  $('proxy-enabled').checked = route ? !!route.enabled : true;
+  $('btn-delete-proxy').hidden = !route?.id;
+  $('proxy-delete-confirm-bar').hidden = true;
+  updateProxyUrlBox();
+}
+
+function readProxyForm() {
+  return {
+    id: Number($('proxy-id').value || 0),
+    name: $('proxy-name').value.trim(),
+    slug: slugifyProxyName($('proxy-slug').value),
+    targetUrl: $('proxy-target-url').value.trim(),
+    methods: $('proxy-methods').value,
+    cacheTtlSec: Math.max(0, Number($('proxy-cache-ttl').value || 0)),
+    minIntervalMs: Math.max(0, Number($('proxy-min-interval').value || 0)),
+    customHeaders: $('proxy-headers').value.trim(),
+    enabled: $('proxy-enabled').checked,
+  };
+}
+
+function selectProxy(id) {
+  selectedProxyId = id;
+  selectedSiteId = null;
+  setEditorMode('proxy');
+  const route = proxyRoutes.find((p) => p.id === id) || null;
+  fillProxyForm(route);
+  renderSites();
+  setTab('proxy');
 }
 
 function renderArticles(articles) {
@@ -342,23 +493,32 @@ function renderArticles(articles) {
 async function reloadAll() {
   if (!backend()) return;
   try {
-    const [st, cfg, list, logs] = await Promise.all([
+    const [st, cfg, list, proxies, logs] = await Promise.all([
       backend().GetServerStatus(),
       backend().GetServerConfig(),
       backend().ListSites(),
+      backend().ListProxyRoutes(),
       backend().GetLogs(),
     ]);
     renderStatus(st);
     renderTokenPreview(cfg);
     sites = list || [];
+    proxyRoutes = proxies || [];
     renderSites();
     $('log-output').textContent = (logs || []).join('\n');
-    if (selectedSiteId && sites.some((s) => s.id === selectedSiteId)) {
+    if (editorMode === 'proxy' && selectedProxyId && proxyRoutes.some((p) => p.id === selectedProxyId)) {
+      selectProxy(selectedProxyId);
+    } else if (selectedSiteId && sites.some((s) => s.id === selectedSiteId)) {
       await selectSite(selectedSiteId);
     } else if (sites.length) {
       await selectSite(sites[0].id);
+    } else if (proxyRoutes.length) {
+      selectProxy(proxyRoutes[0].id);
     } else {
       selectedSiteId = null;
+      selectedProxyId = null;
+      setEditorMode('site');
+      setTab('articles');
       $('selected-site-title').textContent = 'Select a site';
       $('btn-refresh-site').disabled = true;
       $('article-list').innerHTML = '';
@@ -417,12 +577,119 @@ $('btn-copy-lan').addEventListener('click', () => copyText(statusState.lanUrls?.
 $('btn-copy-tunnel').addEventListener('click', () => copyText(statusState.tunnelUrl, 'HTTPS Tunnel URL'));
 $('btn-copy-token').addEventListener('click', () => copyText((configState.apiToken || '').trim(), 'API Token'));
 
-$('btn-new-site').addEventListener('click', () => {
+$('btn-add-menu').addEventListener('click', () => {
+  $('add-menu-dialog').showModal();
+});
+
+$('btn-close-add-menu').addEventListener('click', () => {
+  $('add-menu-dialog').close();
+});
+
+$('add-menu-dialog').addEventListener('click', (e) => {
+  if (e.target === $('add-menu-dialog')) {
+    $('add-menu-dialog').close();
+  }
+});
+
+$('btn-pick-site').addEventListener('click', () => {
+  $('add-menu-dialog').close();
   selectedSiteId = null;
+  selectedProxyId = null;
+  setEditorMode('site');
   renderSites();
   fillSiteForm(null);
   setTab('edit');
   $('site-name').focus();
+});
+
+$('btn-pick-proxy').addEventListener('click', () => {
+  $('add-menu-dialog').close();
+  selectedSiteId = null;
+  selectedProxyId = null;
+  setEditorMode('proxy');
+  renderSites();
+  fillProxyForm(null);
+  setTab('proxy');
+  $('proxy-name').focus();
+});
+
+$('proxy-preset').addEventListener('change', (e) => {
+  const preset = PROXY_PRESETS[e.target.value];
+  if (!preset) return;
+  $('proxy-name').value = preset.name;
+  $('proxy-slug').value = preset.slug;
+  $('proxy-target-url').value = preset.targetUrl;
+  $('proxy-methods').value = preset.methods;
+  $('proxy-cache-ttl').value = preset.cacheTtlSec;
+  $('proxy-min-interval').value = preset.minIntervalMs;
+  $('proxy-headers').value = preset.customHeaders;
+  $('proxy-enabled').checked = preset.enabled;
+  proxySlugTouched = true;
+  updateProxyUrlBox();
+});
+
+$('proxy-name').addEventListener('input', () => {
+  if (!proxySlugTouched) {
+    $('proxy-slug').value = slugifyProxyName($('proxy-name').value);
+    updateProxyUrlBox();
+  }
+});
+
+$('proxy-slug').addEventListener('input', () => {
+  proxySlugTouched = true;
+  updateProxyUrlBox();
+});
+
+$('btn-copy-proxy-lan').addEventListener('click', () => {
+  const slug = slugifyProxyName($('proxy-slug').value);
+  const base = statusState.lanUrls?.[0] || statusState.localUrl || '';
+  copyText(buildProxyEndpointUrl(base, slug), 'Proxy LAN URL');
+});
+
+$('btn-copy-proxy-tunnel').addEventListener('click', () => {
+  const slug = slugifyProxyName($('proxy-slug').value);
+  const base = statusState.tunnelUrl || '';
+  copyText(buildProxyEndpointUrl(base, slug), 'Proxy Tunnel URL');
+});
+
+$('proxy-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!backend()) return;
+  const data = readProxyForm();
+  try {
+    const isUpdate = !!data.id;
+    const saved = isUpdate ? await backend().UpdateProxyRoute(data) : await backend().CreateProxyRoute(data);
+    selectedProxyId = saved.id;
+    editorMode = 'proxy';
+    await reloadAll();
+    showToast(isUpdate ? `Updated proxy "${saved.name}"` : `Added proxy "${saved.name}"`, 'success');
+  } catch (err) {
+    showToast(String(err), 'error');
+  }
+});
+
+$('btn-delete-proxy').addEventListener('click', () => {
+  const id = Number($('proxy-id').value || 0);
+  if (!id) return;
+  $('proxy-delete-confirm-bar').hidden = false;
+});
+
+$('btn-cancel-delete-proxy').addEventListener('click', () => {
+  $('proxy-delete-confirm-bar').hidden = true;
+});
+
+$('btn-confirm-delete-proxy').addEventListener('click', async () => {
+  const id = Number($('proxy-id').value || 0);
+  if (!id || !backend()) return;
+  try {
+    await backend().DeleteProxyRoute(id);
+    $('proxy-delete-confirm-bar').hidden = true;
+    selectedProxyId = null;
+    await reloadAll();
+    showToast('CORS Proxy deleted', 'info');
+  } catch (err) {
+    showToast(`Delete failed: ${err}`, 'error');
+  }
 });
 
 $('btn-refresh-site').addEventListener('click', async () => {
@@ -443,11 +710,13 @@ $('btn-refresh-site').addEventListener('click', async () => {
   }
 });
 
-$('btn-refresh-all').addEventListener('click', async () => {
+async function refreshAllSites() {
   if (!backend()) return;
-  const btn = $('btn-refresh-all');
-  btn.disabled = true;
-  btn.textContent = 'Refreshing...';
+  const btn = $('btn-refresh-all-sites');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Refreshing...';
+  }
   try {
     const res = await backend().RefreshAllSites();
     await reloadAll();
@@ -459,10 +728,13 @@ $('btn-refresh-all').addEventListener('click', async () => {
   } catch (err) {
     showToast(`Refresh all failed: ${err}`, 'error');
   } finally {
-    btn.textContent = 'Refresh All';
-    btn.disabled = !sites.some((s) => s.enabled);
+    const curBtn = $('btn-refresh-all-sites');
+    if (curBtn) {
+      curBtn.textContent = 'Refresh All';
+      curBtn.disabled = !sites.some((s) => s.enabled);
+    }
   }
-});
+}
 
 $('btn-test-site').addEventListener('click', async () => {
   if (!backend()) return;

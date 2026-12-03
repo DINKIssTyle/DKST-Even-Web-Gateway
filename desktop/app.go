@@ -438,3 +438,51 @@ func (a *App) SaveSiteAIPrompts(siteID int64, titlePrompt string, contentPrompt 
 	}
 	return updated, nil
 }
+
+func (a *App) ListProxyRoutes() ([]store.ProxyRoute, error) {
+	if a.store == nil {
+		return nil, errAppNotReady
+	}
+	return a.store.ListProxyRoutes()
+}
+
+func (a *App) CreateProxyRoute(route store.ProxyRoute) (store.ProxyRoute, error) {
+	if a.store == nil {
+		return store.ProxyRoute{}, errAppNotReady
+	}
+	created, err := a.store.CreateProxyRoute(route)
+	if err != nil {
+		return store.ProxyRoute{}, err
+	}
+	a.appendLog("CORS Proxy added: " + created.Name + " (/api/proxy/" + created.Slug + ")")
+	return created, nil
+}
+
+func (a *App) UpdateProxyRoute(route store.ProxyRoute) (store.ProxyRoute, error) {
+	if a.store == nil {
+		return store.ProxyRoute{}, errAppNotReady
+	}
+	updated, err := a.store.UpdateProxyRoute(route)
+	if err != nil {
+		return store.ProxyRoute{}, err
+	}
+	if a.gateway != nil {
+		a.gateway.ClearProxyCache(updated.ID)
+	}
+	a.appendLog("CORS Proxy updated: " + updated.Name + " (/api/proxy/" + updated.Slug + ")")
+	return updated, nil
+}
+
+func (a *App) DeleteProxyRoute(id int64) error {
+	if a.store == nil {
+		return errAppNotReady
+	}
+	if err := a.store.DeleteProxyRoute(id); err != nil {
+		return err
+	}
+	if a.gateway != nil {
+		a.gateway.ClearProxyCache(id)
+	}
+	a.appendLog("CORS Proxy deleted")
+	return nil
+}

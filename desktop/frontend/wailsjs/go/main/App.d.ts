@@ -5,7 +5,11 @@ import {server} from '../models';
 import {scraper} from '../models';
 import {ai} from '../models';
 
+export function CreateProxyRoute(arg1:store.ProxyRoute):Promise<store.ProxyRoute>;
+
 export function CreateSite(arg1:store.Site):Promise<store.Site>;
+
+export function DeleteProxyRoute(arg1:number):Promise<void>;
 
 export function DeleteSite(arg1:number):Promise<void>;
 
@@ -30,6 +34,8 @@ export function IsServerRunning():Promise<boolean>;
 export function ListAIModels(arg1:string,arg2:string):Promise<Array<string>>;
 
 export function ListArticles(arg1:number):Promise<Array<store.ArticleSummary>>;
+
+export function ListProxyRoutes():Promise<Array<store.ProxyRoute>>;
 
 export function ListSites():Promise<Array<store.Site>>;
 
@@ -64,5 +70,7 @@ export function TestAIConnection(arg1:string,arg2:string,arg3:string):Promise<ai
 export function TestSite(arg1:store.Site):Promise<scraper.TestSiteResult>;
 
 export function ToggleServerFromTray():Promise<void>;
+
+export function UpdateProxyRoute(arg1:store.ProxyRoute):Promise<store.ProxyRoute>;
 
 export function UpdateSite(arg1:store.Site):Promise<store.Site>;

@@ -21,8 +21,9 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 func (s *GatewayServer) withCORSAndAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-Target-Authorization")
+		w.Header().Set("Access-Control-Expose-Headers", "Retry-After, X-Proxy-Cache")
 		w.Header().Set("Vary", "Origin")
 
 		if r.Method == http.MethodOptions {

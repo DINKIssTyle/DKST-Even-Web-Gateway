@@ -23,6 +23,7 @@ func (s *GatewayServer) buildMux() http.Handler {
 	mux.HandleFunc("/api/sites/", s.handleSiteSubroutes)
 	mux.HandleFunc("/api/articles/", s.handleArticleSubroutes)
 	mux.HandleFunc("/api/image", s.handleImageProxy)
+	mux.HandleFunc("/api/proxy/", s.handleProxyRoute)
 	mux.HandleFunc("/", s.handlePWA)
 	return s.withCORSAndAuth(mux)
 }
@@ -38,6 +39,31 @@ func (s *GatewayServer) handlePWA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pwa.Handler().ServeHTTP(w, r)
+}
+
+func (s *GatewayServer) handleProxyRoute(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/proxy/")
+	rest = strings.TrimLeft(rest, "/")
+	if rest == "" {
+		writeError(w, http.StatusNotFound, "proxy route not found")
+		return
+	}
+	slug := rest
+	subPath := ""
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		slug = rest[:slash]
+		subPath = rest[slash+1:]
+	}
+	route, err := s.store.GetProxyRouteBySlug(slug)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !route.Enabled) {
+		writeError(w, http.StatusNotFound, "proxy route not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.proxy.ServeRoute(w, r, route, subPath)
 }
 
 func (s *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {

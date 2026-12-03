@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"dkst-even-web-gateway/internal/proxy"
 	"dkst-even-web-gateway/internal/scraper"
 	"dkst-even-web-gateway/internal/store"
 )
@@ -33,6 +34,7 @@ type ServerStatus struct {
 type GatewayServer struct {
 	store          *store.Store
 	scraper        *scraper.Service
+	proxy          *proxy.Service
 	onLog          func(string)
 	onStatusChange func(ServerStatus)
 
@@ -53,6 +55,7 @@ func NewGatewayServer(st *store.Store, sc *scraper.Service, onLog func(string)) 
 	gw := &GatewayServer{
 		store:   st,
 		scraper: sc,
+		proxy:   proxy.NewService(),
 		onLog:   onLog,
 	}
 	if sc != nil {
@@ -72,6 +75,12 @@ func (s *GatewayServer) SetOnStatusChange(fn func(ServerStatus)) {
 	s.mu.Lock()
 	s.onStatusChange = fn
 	s.mu.Unlock()
+}
+
+func (s *GatewayServer) ClearProxyCache(routeID int64) {
+	if s.proxy != nil {
+		s.proxy.ClearRouteCache(routeID)
+	}
 }
 
 func (s *GatewayServer) emitStatus() {
