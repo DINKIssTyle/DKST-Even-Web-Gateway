@@ -8,3 +8,4 @@ desktop/data/
 *.db
 *.db-shm
 *.db-wal
+desktop/build/release/
