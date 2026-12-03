@@ -47,6 +47,15 @@ func userAgentForURL(rawURL string) string {
 	return defaultUserAgent
 }
 
+// ResolveUserAgent returns the sanitized custom User-Agent if provided, otherwise falls back to URL-based defaults.
+func ResolveUserAgent(rawURL string, customUA string) string {
+	clean := strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(customUA))
+	if clean != "" {
+		return clean
+	}
+	return userAgentForURL(rawURL)
+}
+
 type FetchResult struct {
 	FinalURL    string
 	ContentType string
@@ -195,7 +204,7 @@ func decodeTextBodyToUTF8(body []byte, contentType string) []byte {
 	return decoded
 }
 
-func (f *Fetcher) fetchStaticRaw(ctx context.Context, rawURL string, accept string, limitBytes int64) (FetchResult, error) {
+func (f *Fetcher) fetchStaticRaw(ctx context.Context, rawURL string, accept string, customUA string, limitBytes int64) (FetchResult, error) {
 	allowPrivate := f.allowPrivate()
 	if _, _, err := ValidateURL(ctx, rawURL, allowPrivate); err != nil {
 		return FetchResult{}, err
@@ -204,7 +213,7 @@ func (f *Fetcher) fetchStaticRaw(ctx context.Context, rawURL string, accept stri
 	if err != nil {
 		return FetchResult{}, err
 	}
-	req.Header.Set("User-Agent", userAgentForURL(rawURL))
+	req.Header.Set("User-Agent", ResolveUserAgent(rawURL, customUA))
 	if accept == "" {
 		accept = "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,application/atom+xml,*/*;q=0.8"
 	}
@@ -241,7 +250,12 @@ func (f *Fetcher) fetchStaticRaw(ctx context.Context, rawURL string, accept stri
 
 // FetchStatic fetches a web resource via plain HTTP(S) and decodes text payloads to UTF-8.
 func (f *Fetcher) FetchStatic(ctx context.Context, rawURL string, accept string) (FetchResult, error) {
-	res, err := f.fetchStaticRaw(ctx, rawURL, accept, maxBodyBytes)
+	return f.FetchStaticWithUA(ctx, rawURL, accept, "")
+}
+
+// FetchStaticWithUA fetches a web resource via plain HTTP(S) using an optional custom User-Agent.
+func (f *Fetcher) FetchStaticWithUA(ctx context.Context, rawURL string, accept string, customUA string) (FetchResult, error) {
+	res, err := f.fetchStaticRaw(ctx, rawURL, accept, customUA, maxBodyBytes)
 	if err != nil {
 		return res, err
 	}
@@ -251,6 +265,11 @@ func (f *Fetcher) FetchStatic(ctx context.Context, rawURL string, accept string)
 
 // FetchBrowser renders a JS-heavy page via headless Chrome/Chromium using chromedp.
 func (f *Fetcher) FetchBrowser(ctx context.Context, rawURL string) (FetchResult, error) {
+	return f.FetchBrowserWithUA(ctx, rawURL, "")
+}
+
+// FetchBrowserWithUA renders a JS-heavy page via headless Chrome/Chromium using an optional custom User-Agent.
+func (f *Fetcher) FetchBrowserWithUA(ctx context.Context, rawURL string, customUA string) (FetchResult, error) {
 	allowPrivate := f.allowPrivate()
 	if _, _, err := ValidateURL(ctx, rawURL, allowPrivate); err != nil {
 		return FetchResult{}, err
@@ -260,7 +279,7 @@ func (f *Fetcher) FetchBrowser(ctx context.Context, rawURL string) (FetchResult,
 		chromedp.Flag("headless", true),
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
-		chromedp.UserAgent(defaultUserAgent),
+		chromedp.UserAgent(ResolveUserAgent(rawURL, customUA)),
 	)
 	if execPath := f.chromePath(); execPath != "" {
 		opts = append(opts, chromedp.ExecPath(execPath))
@@ -300,7 +319,7 @@ func (f *Fetcher) FetchBrowser(ctx context.Context, rawURL string) (FetchResult,
 
 // FetchImage fetches an image safely for the gateway image proxy.
 func (f *Fetcher) FetchImage(ctx context.Context, rawURL string) (FetchResult, error) {
-	res, err := f.fetchStaticRaw(ctx, rawURL, "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.5", maxImageBytes)
+	res, err := f.fetchStaticRaw(ctx, rawURL, "image/jpeg,image/png,image/webp,image/gif,*/*;q=0.5", "", maxImageBytes)
 	if err != nil {
 		return FetchResult{}, err
 	}

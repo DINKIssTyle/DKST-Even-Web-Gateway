@@ -316,6 +316,7 @@ export namespace store {
 	    url: string;
 	    kind: string;
 	    renderMode: string;
+	    userAgent: string;
 	    listSelector: string;
 	    titleSelector: string;
 	    contentSelector: string;
@@ -344,6 +345,7 @@ export namespace store {
 	        this.url = source["url"];
 	        this.kind = source["kind"];
 	        this.renderMode = source["renderMode"];
+	        this.userAgent = source["userAgent"];
 	        this.listSelector = source["listSelector"];
 	        this.titleSelector = source["titleSelector"];
 	        this.contentSelector = source["contentSelector"];

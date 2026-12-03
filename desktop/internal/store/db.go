@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS proxy_routes (
 		{"sites", "exclude_keywords", "TEXT NOT NULL DEFAULT ''"},
 		{"sites", "title_ai_prompt", "TEXT NOT NULL DEFAULT ''"},
 		{"sites", "content_ai_prompt", "TEXT NOT NULL DEFAULT ''"},
+		{"sites", "user_agent", "TEXT NOT NULL DEFAULT ''"},
 		{"articles", "ai_title", "TEXT NOT NULL DEFAULT ''"},
 		{"articles", "ai_content", "TEXT NOT NULL DEFAULT ''"},
 		{"articles", "ai_title_prompt", "TEXT NOT NULL DEFAULT ''"},
@@ -188,6 +189,7 @@ func normalizeSite(site *Site) {
 	site.TitleSelector = strings.TrimSpace(site.TitleSelector)
 	site.ContentSelector = strings.TrimSpace(site.ContentSelector)
 	site.ExcludeKeywords = strings.TrimSpace(site.ExcludeKeywords)
+	site.UserAgent = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(site.UserAgent))
 	site.TitleAIPrompt = strings.TrimSpace(site.TitleAIPrompt)
 	site.ContentAIPrompt = strings.TrimSpace(site.ContentAIPrompt)
 }
@@ -226,9 +228,9 @@ func (s *Store) CreateSite(site Site) (Site, error) {
 		enabled = 1
 	}
 	res, err := s.db.Exec(`
-		INSERT INTO sites (name, url, kind, render_mode, list_selector, title_selector, content_selector, exclude_keywords, title_ai_prompt, content_ai_prompt, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
-		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
+		INSERT INTO sites (name, url, kind, render_mode, user_agent, list_selector, title_selector, content_selector, exclude_keywords, title_ai_prompt, content_ai_prompt, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
+		site.Name, site.URL, string(site.Kind), string(site.RenderMode), site.UserAgent,
 		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
 		site.TitleAIPrompt, site.ContentAIPrompt,
 		site.RefreshIntervalMin, site.MaxArticles, enabled, site.SortOrder, now, now,
@@ -260,13 +262,13 @@ func (s *Store) UpdateSite(site Site) (Site, error) {
 	}
 	_, err := s.db.Exec(`
 		UPDATE sites
-		SET name=?, url=?, kind=?, render_mode=?, list_selector=?, title_selector=?, content_selector=?, exclude_keywords=?,
+		SET name=?, url=?, kind=?, render_mode=?, user_agent=?, list_selector=?, title_selector=?, content_selector=?, exclude_keywords=?,
 		    title_ai_prompt=?, content_ai_prompt=?,
 		    refresh_interval_min=?, max_articles=?, enabled=?,
 		    sort_order = CASE WHEN ? > 0 THEN ? ELSE sort_order END,
 		    updated_at=?
 		WHERE id=?`,
-		site.Name, site.URL, string(site.Kind), string(site.RenderMode),
+		site.Name, site.URL, string(site.Kind), string(site.RenderMode), site.UserAgent,
 		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
 		site.TitleAIPrompt, site.ContentAIPrompt,
 		site.RefreshIntervalMin, site.MaxArticles, enabled,
@@ -448,7 +450,7 @@ func (s *Store) UpdateSiteFetchStatus(id int64, fetchedAt string, lastError stri
 
 func (s *Store) GetSite(id int64) (Site, error) {
 	row := s.db.QueryRow(`
-		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
+		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.user_agent, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
 		       s.title_ai_prompt, s.content_ai_prompt,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
@@ -463,7 +465,7 @@ func (s *Store) GetSite(id int64) (Site, error) {
 
 func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 	query := `
-		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
+		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.user_agent, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
 		       s.title_ai_prompt, s.content_ai_prompt,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
@@ -502,7 +504,7 @@ func scanSite(row rowScanner) (Site, error) {
 	var kind, renderMode string
 	var enabled int
 	err := row.Scan(
-		&site.ID, &site.Name, &site.URL, &kind, &renderMode,
+		&site.ID, &site.Name, &site.URL, &kind, &renderMode, &site.UserAgent,
 		&site.ListSelector, &site.TitleSelector, &site.ContentSelector, &site.ExcludeKeywords,
 		&site.TitleAIPrompt, &site.ContentAIPrompt,
 		&site.RefreshIntervalMin, &site.MaxArticles, &enabled, &site.SortOrder,

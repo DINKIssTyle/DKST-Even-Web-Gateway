@@ -125,6 +125,23 @@
               <input id="site-max" type="number" min="1" max="100" value="30" />
             </label>
           </div>
+          <label>
+            Browser User-Agent
+            <div class="ua-row">
+              <select id="site-ua-preset">
+                <option value="">Default (Auto)</option>
+                <option value="macos-safari">macOS Safari</option>
+                <option value="macos-chrome">macOS Chrome</option>
+                <option value="windows-chrome">Windows Chrome</option>
+                <option value="windows-edge">Windows Edge</option>
+                <option value="iphone-safari">iPhone Safari (Mobile)</option>
+                <option value="android-chrome">Android Chrome (Mobile)</option>
+                <option value="googlebot">Googlebot</option>
+                <option value="__custom__">Custom...</option>
+              </select>
+              <input id="site-ua-custom" type="text" placeholder="Enter custom User-Agent string" hidden />
+            </div>
+          </label>
           <div class="row">
             <label>
               List CSS Selector (optional)

@@ -217,11 +217,11 @@ func (s *Service) refreshDueSites() {
 	}
 }
 
-func (s *Service) fetchPage(ctx context.Context, rawURL string, mode store.RenderMode) (FetchResult, error) {
+func (s *Service) fetchPage(ctx context.Context, rawURL string, mode store.RenderMode, customUA string) (FetchResult, error) {
 	if mode == store.RenderModeBrowser {
-		return s.fetcher.FetchBrowser(ctx, rawURL)
+		return s.fetcher.FetchBrowserWithUA(ctx, rawURL, customUA)
 	}
-	return s.fetcher.FetchStatic(ctx, rawURL, "")
+	return s.fetcher.FetchStaticWithUA(ctx, rawURL, "", customUA)
 }
 
 // ScrapeSite fetches and parses articles for a site without persisting them (used for both refresh and preview test).
@@ -243,7 +243,7 @@ func (s *Service) ScrapeSite(ctx context.Context, site store.Site) (string, stri
 		return string(store.SiteKindWikipediaRandom), site.URL, articles, nil
 	}
 
-	res, err := s.fetchPage(ctx, site.URL, site.RenderMode)
+	res, err := s.fetchPage(ctx, site.URL, site.RenderMode, site.UserAgent)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -288,7 +288,7 @@ func (s *Service) ScrapeSite(ctx context.Context, site store.Site) (string, stri
 	// Auto mode: check HTML <link rel="alternate"> RSS/Atom discovery if no listSelector was provided
 	if kind == store.SiteKindAuto && strings.TrimSpace(site.ListSelector) == "" {
 		if feedURL := DiscoverFeedURL(res.FinalURL, res.Body); feedURL != "" {
-			if feedRes, err := s.fetcher.FetchStatic(ctx, feedURL, "application/rss+xml,application/atom+xml,application/xml,text/xml,*/*"); err == nil {
+			if feedRes, err := s.fetcher.FetchStaticWithUA(ctx, feedURL, "application/rss+xml,application/atom+xml,application/xml,text/xml,*/*", site.UserAgent); err == nil {
 				if articles, err := ParseFeed(site.ID, feedRes.FinalURL, feedRes.Body, site.MaxArticles); err == nil {
 					articles = FilterExcludedArticles(articles, site.ExcludeKeywords)
 					if len(articles) > 0 {
@@ -498,7 +498,7 @@ func (s *Service) TestSite(ctx context.Context, draft store.Site) TestSiteResult
 		if articles[0].ContentText != "" {
 			sample = articles[0].ContentText
 		} else if articles[0].URL != "" {
-			if page, err := s.fetchPage(ctx, articles[0].URL, draft.RenderMode); err == nil {
+			if page, err := s.fetchPage(ctx, articles[0].URL, draft.RenderMode, draft.UserAgent); err == nil {
 				if extracted, err := ExtractArticleContent(page.FinalURL, page.Body, draft.ContentSelector); err == nil {
 					sample = extracted.Text
 				} else {
@@ -595,7 +595,7 @@ func (s *Service) fetchAndCacheArticleContent(ctx context.Context, article store
 		}
 		return article, wikiErr
 	}
-	res, err := s.fetchPage(ctx, article.URL, site.RenderMode)
+	res, err := s.fetchPage(ctx, article.URL, site.RenderMode, site.UserAgent)
 	if err != nil {
 		// Fall back to summary if upstream fetch fails
 		if article.Summary != "" {

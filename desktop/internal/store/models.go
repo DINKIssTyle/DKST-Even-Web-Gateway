@@ -25,6 +25,7 @@ type Site struct {
 	URL                string     `json:"url"`
 	Kind               SiteKind   `json:"kind"`
 	RenderMode         RenderMode `json:"renderMode"`
+	UserAgent          string     `json:"userAgent"`
 	ListSelector       string     `json:"listSelector"`
 	TitleSelector      string     `json:"titleSelector"`
 	ContentSelector    string     `json:"contentSelector"`
