@@ -97,7 +97,11 @@ func DefaultAIConfig() AIConfig {
 		APIKey:   "",
 		Model:    "",
 		CustomPrompts: [3]AICustomPrompt{
-			{Index: 1, Name: "", Prompt: ""},
+			{
+				Index:  1,
+				Name:   "Language Learning",
+				Prompt: "당신은 전문 [대상 언어] 강사입니다. 아래 기사를 한국어 화자가 학습하기 가장 좋은 형태로 가공해 주세요. [출력 형식] 1. 3줄 요약 (한국어): 기사의 핵심 내용을 먼저 파악할 수 있게 요약 2. 문장별 대조 및 구문 분석: • 원문 1문장씩 끊어서 제시하고, 바로 아래에 자연스러운 한국어 번역 배치 • 문장 구조가 복잡하거나 관용 표현이 쓰인 경우, 그 아래에 ↳ 구문/뉘앙스 해설: 형태로 짧게 설명 추가 3. 핵심 어휘 및 숙어 (5~10개): 기사 문맥에서의 정확한 뜻, 발음 기호(또는 읽기), 원형, 그리고 실생활 응용 예문 1개씩 제공",
+			},
 			{Index: 2, Name: "", Prompt: ""},
 			{Index: 3, Name: "", Prompt: ""},
 		},

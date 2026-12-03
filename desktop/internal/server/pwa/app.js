@@ -221,6 +221,7 @@
     readerHero: $("reader-hero"),
     readerLoading: $("reader-loading"),
     readerBody: $("reader-body"),
+    readerFooter: $("reader-footer"),
     btnPrevArticle: $("btn-prev-article"),
     btnBackListFooter: $("btn-back-list-footer"),
     btnNextArticle: $("btn-next-article"),
@@ -466,7 +467,11 @@
     el.btnBack.classList.toggle("hidden", viewName === "sites");
     el.btnRefresh.classList.toggle("hidden", viewName === "reader");
     el.btnReaderAI.classList.toggle("hidden", viewName !== "reader");
+    el.readerFooter.classList.toggle("hidden", viewName !== "reader");
     el.readingProgress.classList.toggle("hidden", viewName !== "reader");
+    if (viewName !== "articles") {
+      stopAITitlePoll();
+    }
 
     const hasOriginalUrl =
       viewName === "reader" &&
@@ -731,8 +736,50 @@
     await loadArticles(site.id, false);
   }
 
+  let aiTitlePollTimer = null;
+
+  function stopAITitlePoll() {
+    if (aiTitlePollTimer) {
+      clearTimeout(aiTitlePollTimer);
+      aiTitlePollTimer = null;
+    }
+  }
+
+  function scheduleAITitlePoll(siteId, remaining = 12) {
+    stopAITitlePoll();
+    if (remaining <= 0) return;
+    if (state.view !== "articles" || !state.currentSite || state.currentSite.id !== siteId) return;
+    if (!state.currentSite.titleAiPrompt) return;
+    if (!state.articles.some((a) => !a.aiTitle)) return;
+
+    aiTitlePollTimer = setTimeout(async () => {
+      aiTitlePollTimer = null;
+      if (state.view !== "articles" || !state.currentSite || state.currentSite.id !== siteId) return;
+      try {
+        const data = await apiRequest(`/api/sites/${siteId}/articles?limit=50&offset=0`, { method: "GET" });
+        if (state.view !== "articles" || !state.currentSite || state.currentSite.id !== siteId) return;
+        const fresh = Array.isArray(data.articles) ? data.articles : [];
+        const changed =
+          fresh.length !== state.articles.length ||
+          fresh.some((a, i) => a.id !== state.articles[i]?.id || (a.aiTitle || "") !== (state.articles[i]?.aiTitle || "") || Boolean(a.hasAiContent) !== Boolean(state.articles[i]?.hasAiContent));
+        if (changed) {
+          const prevScroll = el.mainScroll.scrollTop;
+          state.articles = fresh;
+          renderArticles();
+          el.mainScroll.scrollTop = prevScroll;
+        }
+        if (state.articles.some((a) => !a.aiTitle)) {
+          scheduleAITitlePoll(siteId, remaining - 1);
+        }
+      } catch (_) {
+        // Ignore transient poll errors
+      }
+    }, 2500);
+  }
+
   async function loadArticles(siteId, forceRefresh = false) {
     if (state.refreshing) return;
+    stopAITitlePoll();
     state.refreshing = true;
     el.btnRefresh.classList.add("spinning");
     try {
@@ -753,6 +800,7 @@
       if (forceRefresh) {
         showToast(t("refreshed"));
       }
+      scheduleAITitlePoll(siteId);
     } catch (err) {
       if (err.status !== 401) {
         showToast(err.message || t("networkError"));
@@ -999,7 +1047,9 @@
   function setAIStreamingUI(active, label = "") {
     state.aiStreaming = active;
     el.aiStreamBanner.classList.toggle("hidden", !active);
-    el.aiBannerText.textContent = label ? `${label} · ${t("aiProcessing")}` : t("aiProcessing");
+    const cleanLabel = (label || "").trim();
+    const showLabel = cleanLabel && cleanLabel.toUpperCase() !== "AI";
+    el.aiBannerText.textContent = showLabel ? `${cleanLabel} · ${t("aiProcessing")}` : t("aiProcessing");
   }
 
   function abortAIStream(notify = false) {
@@ -1416,13 +1466,12 @@
           }
         }
 
-        // Double-tap on reader body -> immediately back to article list
+        // Double-tap anywhere in reader viewport -> immediately back to article list
         if (
           state.view === "reader" &&
           Math.abs(dx) < 12 &&
           Math.abs(dy) < 12 &&
-          !isInteractiveTarget(ev.target) &&
-          ev.target.closest("#reader-article")
+          !isInteractiveTarget(ev.target)
         ) {
           const sel = window.getSelection ? window.getSelection().toString() : "";
           if (sel && sel.length > 0) return;
@@ -1451,8 +1500,8 @@
       { passive: true }
     );
 
-    // Desktop mouse double-click on reader body also returns to list (matching touch double-tap)
-    el.readerArticle.addEventListener("dblclick", (ev) => {
+    // Desktop mouse double-click anywhere in reader viewport also returns to list
+    el.mainScroll.addEventListener("dblclick", (ev) => {
       if (state.view !== "reader" || state.openSheet) return;
       if (isInteractiveTarget(ev.target)) return;
       const sel = window.getSelection ? window.getSelection().toString() : "";
