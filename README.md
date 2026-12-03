@@ -5,7 +5,7 @@
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지)를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
+데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지, 위키백과 랜덤)를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
 
 ## 구성
 
@@ -15,6 +15,8 @@
 ## 주요 기능
 
 ### 데스크탑 게이트웨이 앱 (`desktop/`)
+
+[데스크탑 게이트웨이 앱 다운로드](https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases)
 
 - **다양한 웹 소스 수집**: Auto(RSS → HTML 목록 → 단일 페이지), RSS/Atom 피드, HTML 목록, 단일 웹페이지 지원; 정적 HTTP(고속) 및 Headless Chrome(JS/SPA) 렌더링 모드 선택 가능
 - **유연한 파서 및 필터링**: 목록·제목·본문 CSS 셀렉터(본문은 `,`로 다중 셀렉터 지정 가능), 미지정 시 Readability 자동 본문 추출, `,`로 구분한 제목 제외 키워드 필터링
@@ -27,6 +29,8 @@
   - 사이트 설정 우측 **`AI`** 탭에서 사이트별 제목·본문 AI 프롬프트를 지정 가능: 제목 AI는 새로고침 시 백그라운드 자동 처리하고, 본문 AI는 아티클 진입 시 실시간 스트리밍으로 처리 후 SQLite에 캐시 (원문은 별도 보존)
 
 ### Even Realities 안경 플러그인 (`even-plugin/`)
+
+[Even Realities 안경 플러그인 다운로드](https://hub.evenrealities.com/landing?package_id=com.dinkisstyle.webgateway)
 
 - **3단계 안경 탐색**: `사이트 목록` → `아티클 목록` → `아티클 리더` 구조, 4개 언어(한국어, English, 日本語, 简体中文) 및 도움말 메뉴 지원; AI 처리가 완료된 아티클은 목록에 `[AI]` 말머리 표시
 - **안경 제스처 조작**:
@@ -63,6 +67,10 @@
 | `GET /api/ai/status` | AI 활성화 여부, 모델, 사용자 지정 프롬프트 상태 조회 |
 | `POST /api/articles/:id/ai` | 캐시된 아티클 전체에 AI 액션(`site_content`, `translate`, `summarize`, `custom1~3`) 실행 (JSON 및 SSE 스트리밍 지원) |
 | `GET /api/image?url=...` | 대표 이미지 리사이즈 프록시 (기본 `288×144`, `w`/`h` 지정 시 최대 `1200×1200`) |
+
+## 고급, CORS Proxy
+Even Realities 안경 플러그인의 CORS 문제를 해결하기 위한 프록시 서버를 지원합니다.
+
 
 ## 빠른 시작
 
