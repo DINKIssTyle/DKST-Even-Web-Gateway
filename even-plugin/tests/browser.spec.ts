@@ -255,7 +255,7 @@ test('saves server URL & token to Even SDK setLocalStorage, restores after reloa
   await expect(page.locator('#pill-glasses')).toHaveText('안경 연결됨');
   await expect(page.locator('#pill-server')).toHaveText('서버 연결됨');
 
-  // Verify typing in inputs does not lose focus when glasses status / preview updates fire
+  // Verify typing in inputs does not lose focus when glasses status updates fire
   const urlInput = page.locator('#inp-server-url');
   const tokenInput = page.locator('#inp-api-token');
   await urlInput.click();
@@ -267,7 +267,6 @@ test('saves server URL & token to Even SDK setLocalStorage, restores after reloa
       data: { sn: 'gw-test-glasses', connectType: 'connected', batteryLevel: 77 },
     });
   });
-  await expect(page.locator('#hud-top-right')).toContainText('77%');
   await expect(urlInput).toBeFocused();
   await expect(urlInput).toHaveValue('https://gw.example.com');
 
@@ -284,6 +283,20 @@ test('saves server URL & token to Even SDK setLocalStorage, restores after reloa
   expect(setCalls.length).toBeGreaterThanOrEqual(1);
   expect(setCalls.at(-1)?.data.value).toContain('https://gw.example.com');
   expect(setCalls.at(-1)?.data.value).toContain('secret-token-123');
+
+  // Verify PWA card appears when server is connected and encodes API token in hash
+  await expect(page.locator('#card-pwa')).toBeVisible();
+  await expect(page.locator('#btn-open-pwa')).toHaveAttribute('href', 'https://gw.example.com/#token=secret-token-123');
+  await expect(page.locator('#btn-open-pwa')).toHaveAttribute('target', '_blank');
+
+  // Verify Desktop Gateway App card is visible with releases link and copy button
+  await expect(page.locator('#card-desktop-app')).toBeVisible();
+  await expect(page.locator('#btn-open-releases')).toHaveAttribute(
+    'href',
+    'https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases',
+  );
+  await expect(page.locator('#btn-open-releases')).toHaveAttribute('target', '_blank');
+  await expect(page.locator('#btn-copy-releases')).toBeVisible();
 
   // Reload and verify restoration from Even SDK localStorage
   await page.reload();
@@ -302,21 +315,34 @@ test('3-level navigation, manual scroll, auto-scroll toggle, omitted enum 0 clic
 
   await page.goto('/');
   await expect(page.locator('#pill-glasses')).toHaveText('안경 연결됨');
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'sites');
-  await expect(page.locator('.hud-list-item').first()).toContainText('GeekNews (2)');
+  await expect(page.locator('#pill-server')).toHaveText('서버 연결됨');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
+        return calls
+          .filter((c) => c.method === 'createStartUpPageContainer' || c.method === 'rebuildPageContainer')
+          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('GeekNews (2)')));
+      }),
+    )
+    .toBe(true);
   await maybeScreenshot(page, 'even-plugin-mobile-sites.png');
 
   // 1. Select site 0 via List_ItemEvent with omitted enum 0 (CLICK_EVENT) and omitted index 0
   await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list' });
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'articles');
-  await expect(page.locator('.hud-list-item').first()).toContainText('Even Realities G2 Web Gateway Release');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
+        return calls
+          .filter((c) => c.method === 'rebuildPageContainer')
+          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('Even Realities G2 Web Gateway Release')));
+      }),
+    )
+    .toBe(true);
 
   // 2. Select article 0 via explicit CLICK_EVENT
   await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'reader');
-  await expect(page.locator('.hud-reader-title')).toContainText('Even Realities G2 Web Gateway Release');
-
-  // Wait for image transfer in reader mode
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -327,20 +353,36 @@ test('3-level navigation, manual scroll, auto-scroll toggle, omitted enum 0 clic
   await maybeScreenshot(page, 'even-plugin-mobile-reader.png');
 
   // 3. Manual scroll down (SCROLL_BOTTOM_EVENT = 2) and up (SCROLL_TOP_EVENT = 1)
-  const initialProgress = await page.locator('#hud-top-left').textContent();
+  const rebuildsBeforeScroll = await page.evaluate(() =>
+    (window as unknown as { nativeCalls: Array<{ method: string }> }).nativeCalls.filter((c) => c.method === 'rebuildPageContainer').length,
+  );
   await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-title', eventType: 2 });
-  await expect(page.locator('#hud-top-left')).not.toHaveText(initialProgress!);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { nativeCalls: Array<{ method: string }> }).nativeCalls.filter((c) => c.method === 'rebuildPageContainer').length,
+      ),
+    )
+    .toBeGreaterThan(rebuildsBeforeScroll);
   await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-title', eventType: 1 });
-  await expect(page.locator('#hud-top-left')).toHaveText(initialProgress!);
 
   // 4. Auto-scroll toggle via single tap (omitted enum 0 CLICK_EVENT)
   await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-title' });
-  await expect(page.locator('#btn-auto')).toHaveClass(/active/);
-  await expect(page.locator('#hud-top-left')).toContainText('자동');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { content?: string; textObject?: Array<{ content?: string }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            (c.method === 'textContainerUpgrade' && c.data?.content?.includes('자동')) ||
+            (c.method === 'rebuildPageContainer' && c.data?.textObject?.some((t) => t.content?.includes('자동'))),
+        );
+      }),
+    )
+    .toBe(true);
 
   // Foreground exit pauses auto-scroll; foreground enter rebuilds layout
   await emitEvenEvent(page, 'sysEvent', { eventType: 5 }); // FOREGROUND_EXIT_EVENT
-  await expect(page.locator('#btn-auto')).not.toHaveClass(/active/);
   const rebuildsBeforeEnter = await page.evaluate(() =>
     (window as unknown as { nativeCalls: Array<{ method: string }> }).nativeCalls.filter((c) => c.method === 'rebuildPageContainer').length,
   );
@@ -368,11 +410,7 @@ test('3-level navigation, manual scroll, auto-scroll toggle, omitted enum 0 clic
 
   // 5. Double-tap back: reader -> articles -> sites -> shutDownPageContainer
   await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-title', eventType: 3 });
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'articles');
-
   await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', eventType: 3 });
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'sites');
-
   await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', eventType: 3 });
   await expect
     .poll(() =>
@@ -433,27 +471,57 @@ test('reader rebuildPageContainer attaches menuObject and menuItemClickEvent ope
   });
 
   await page.goto('/');
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'sites');
-  await page.locator('.hud-list-item').first().click();
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'articles');
-  await page.locator('.hud-list-item').first().click();
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'reader');
+  await expect(page.locator('#pill-server')).toHaveText('서버 연결됨');
+  // Enter site 0 -> article 0 via glasses events
+  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
+        return calls
+          .filter((c) => c.method === 'rebuildPageContainer')
+          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('Even Realities G2 Web Gateway Release')));
+      }),
+    )
+    .toBe(true);
+  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
 
   // Verify rebuildPageContainer payload sent to host contains menuObject with AI item
-  const menuItems = await page.evaluate(() => {
-    const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { menuObject?: { menuItems?: Array<{ itemID: number; itemName: string }> } } }> }).nativeCalls;
-    const rebuilds = calls.filter((c) => c.method === 'rebuildPageContainer' && c.data?.menuObject?.menuItems?.length);
-    return rebuilds.length ? rebuilds[rebuilds.length - 1].data!.menuObject!.menuItems : [];
-  });
-  expect(menuItems).toEqual([{ itemID: 1, itemName: 'AI' }]);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { menuObject?: { menuItems?: Array<{ itemID: number; itemName: string }> } } }> }).nativeCalls;
+        const rebuilds = calls.filter((c) => c.method === 'rebuildPageContainer' && c.data?.menuObject?.menuItems?.length);
+        return rebuilds.length ? rebuilds[rebuilds.length - 1].data!.menuObject!.menuItems : [];
+      }),
+    )
+    .toEqual([{ itemID: 1, itemName: 'AI' }]);
 
   // Simulate glasses Menu item click -> opens ai_menu
   await emitEvenEvent(page, 'menuItemClickEvent', { itemID: 1 });
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'ai_menu');
-  await expect(page.locator('.hud-list-item').first()).toContainText('한국어로 번역');
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
+        return calls
+          .filter((c) => c.method === 'rebuildPageContainer')
+          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('한국어로 번역')));
+      }),
+    )
+    .toBe(true);
 
-  // Select translate -> renders AI result in reader
-  await page.locator('.hud-list-item').first().click();
-  await expect(page.locator('#hud-preview')).toHaveAttribute('data-screen', 'reader');
-  await expect(page.locator('.hud-reader-body')).toContainText('AI 번역 결과 본문입니다.');
+  // Select translate (item 0) -> renders AI result in reader
+  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { content?: string; textObject?: Array<{ content?: string }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            (c.method === 'textContainerUpgrade' && c.data?.content?.includes('AI 번역 결과 본문입니다.')) ||
+            (c.method === 'rebuildPageContainer' && c.data?.textObject?.some((t) => t.content?.includes('AI 번역 결과 본문입니다.'))),
+        );
+      }),
+    )
+    .toBe(true);
 });

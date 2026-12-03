@@ -160,113 +160,38 @@ input, select, textarea {
   cursor: not-allowed;
 }
 
-.hud-preview {
-  background: var(--hud-bg);
-  color: var(--hud-fg);
-  border-radius: 6px;
-  padding: 10px 12px;
-  aspect-ratio: 2 / 1;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  border: 1px solid #1e3322;
-}
-
-.hud-top {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  opacity: 0.9;
-  border-bottom: 1px solid rgba(94, 255, 122, 0.2);
-  padding-bottom: 3px;
-}
-
-#hud-content {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow: hidden;
-}
-
-.hud-list {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.hud-list-item {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--hud-fg);
-  text-align: left;
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-family: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.hud-list-item:hover,
-.hud-list-item.selected {
-  border-color: var(--hud-fg);
-  background: rgba(94, 255, 122, 0.12);
-}
-
-.hud-reader-title {
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border: 1px solid rgba(94, 255, 122, 0.75);
-  border-radius: 4px;
-  padding: 2px 6px;
-  margin-bottom: 3px;
-}
-
-.hud-reader-body {
-  flex: 1;
-  font-size: 12px;
-  line-height: 1.4;
-  white-space: pre-wrap;
-  overflow: hidden;
-}
-
-.hud-reader-cover {
-  flex: 1;
-  display: flex;
+.link-btn {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  text-decoration: none;
+  text-align: center;
 }
 
-.hud-reader-cover img {
-  max-width: 75%;
-  max-height: 85%;
-  object-fit: contain;
-  filter: sepia(100%) hue-rotate(70deg) saturate(300%);
+.info-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #3a3a3a;
 }
 
-.hud-reader-inline-img {
-  display: flex;
-  justify-content: center;
-  margin: 2px 0 4px;
+.url-box {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f5f5f5;
+  border: 1px solid var(--line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--ink);
+  word-break: break-all;
+  text-decoration: none;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
-.hud-reader-inline-img img {
-  max-height: 54px;
-  max-width: 55%;
-  object-fit: contain;
-  filter: sepia(100%) hue-rotate(70deg) saturate(300%);
+.url-box:hover {
+  text-decoration: underline;
 }
 
 .hint {

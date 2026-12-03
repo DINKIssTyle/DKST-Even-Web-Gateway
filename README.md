@@ -1,15 +1,17 @@
 # DKST-Even-Web-Gateway
 
+**한국어** | [English](README.en.md) | [简体中文](README.zh.md) | [日本語](README.ja.md)
+
 <div align="center"><img src="docs/demo.webp" alt="Demo image" width="650"><br><br></div>
 
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지, 위키백과 랜덤)를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 **사이트 목록 → 아티클 목록 → 아티클 본문**을 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
+데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지, **위키백과 랜덤**)와 **CORS Proxy 라우트**를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 콘텐츠를 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
 
 ## 구성
 
-- [`desktop/`](desktop/): Go + Wails v2 네이티브 데스크탑 게이트웨이 앱 (SQLite 저장소, Hybrid RSS/HTML/CSS/Headless 수집기, 서버측 이미지 최적화, OpenAI 호환 AI 클라이언트, REST API 서버, 내장 PWA 웹앱, 관리 GUI 및 시스템 트레이)
+- [`desktop/`](desktop/): Go + Wails v2 네이티브 데스크탑 게이트웨이 앱 (SQLite 저장소, Hybrid RSS/HTML/CSS/Headless/MediaWiki API 수집기, 내장 CORS Proxy 엔진, 서버측 이미지 최적화, OpenAI 호환 AI 클라이언트, REST API 서버, 내장 PWA 웹앱, 관리 GUI 및 시스템 트레이)
 - [`even-plugin/`](even-plugin/): Even Realities G1/G2 안경 플러그인 (Vite + TypeScript + `@evenrealities/even_hub_sdk` 0.0.16 + `@evenrealities/pretext`, `dkst-even-web-gateway.ehpk`)
 
 ## 주요 기능
@@ -18,9 +20,13 @@
 
 [데스크탑 게이트웨이 앱 다운로드](https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases)
 
-- **다양한 웹 소스 수집**: Auto(RSS → HTML 목록 → 단일 페이지), RSS/Atom 피드, HTML 목록, 단일 웹페이지 지원; 정적 HTTP(고속) 및 Headless Chrome(JS/SPA) 렌더링 모드 선택 가능
-- **유연한 파서 및 필터링**: 목록·제목·본문 CSS 셀렉터(본문은 `,`로 다중 셀렉터 지정 가능), 미지정 시 Readability 자동 본문 추출, `,`로 구분한 제목 제외 키워드 필터링
-- **사이트 관리**: 드래그 앤 드롭 및 위/아래 버튼으로 사이트 순서 정렬, 개별/전체 새로고침, 저장 전 파싱 테스트 미리보기
+- **통합 Sources 관리**: 좌측 **`Sources`** 목록에서 일반 사이트와 CORS Proxy를 그룹별(`SITE`, `CORS PROXY`)로 정리해 표시하며(항목이 있는 그룹만 표시), 우상단 **`+`** 메뉴에서 **Site / Wikipedia Random / CORS Proxy**를 간편하게 추가하고 그룹별 `Refresh All`로 일괄 새로고침 가능
+- **다양한 웹 소스 수집**: Auto(RSS → HTML 목록 → 단일 페이지), RSS/Atom 피드, HTML 목록, 단일 웹페이지, **위키백과 랜덤** 지원; 정적 HTTP(고속) 및 Headless Chrome(JS/SPA) 렌더링 모드 선택 가능
+- **위키백과 랜덤 (`Wikipedia Random`)**:
+  - **`+` → `Wikipedia Random`**으로 전용 설정 패널에서 이름과 언어(`ko`, `en`, `ja`, `zh`, `de`, `fr`, `es`)만 선택하면 바로 등록 가능
+  - 공식 MediaWiki Action API(`explaintext=1`, 600px 썸네일)를 정적 HTTP로 호출해 인포박스·위키 마크업이 제거된 깔끔한 본문과 대표 이미지를 수집 (Wikimedia User-Agent 정책 준수)
+  - 기존 **`AI`** 탭을 그대로 공유해 영문·일문 위키백과를 한국어로 자동 번역하며 감상 가능
+- **유연한 파서 및 필터링**: 목록·제목·본문 CSS 셀렉터(본문은 `,`로 다중 셀렉터 지정 가능), 미지정 시 Readability 자동 본문 추출, `,`로 구분한 제목 제외 키워드 필터링, 드래그 앤 드롭 및 위/아래 버튼으로 사이트 순서 정렬, 저장 전 파싱 테스트 미리보기
 - **이미지 최적화**: 본문 대표 이미지 우선 추출 및 사이트 공통 로고 자동 제외, 안경용 기본 `288×144` 및 PWA용 최대 `1200×1200` 서버측 리사이즈 프록시 지원
 - **원격 연결 및 시스템 통합**: 로컬 LAN(Wi-Fi) 및 Cloudflare Quick Tunnel(HTTPS) 지원, 선택적 API Bearer 토큰 인증, `Server Settings`의 옵트인 PWA 웹 접속 토글, 시스템 트레이 상주 및 로그인 시 자동 실행
 - **유휴(Idle) 절전 자동 새로고침**: 서버 시작 직후 플러그인 접속이 없을 때는 `RUNNING (IDLE)` 상태로 대기하며, 플러그인 접속 시 `RUNNING`으로 전환해 갱신 주기가 지난 사이트를 백그라운드 새로고침; 설정 시간(기본 10분, `0` 입력 시 항상 활성) 동안 접속이 없으면 자동으로 다시 유휴 상태로 복귀
@@ -33,8 +39,10 @@
 [Even Realities 안경 플러그인 다운로드](https://hub.evenrealities.com/landing?package_id=com.dinkisstyle.webgateway)
 
 - **3단계 안경 탐색**: `사이트 목록` → `아티클 목록` → `아티클 리더` 구조, 4개 언어(한국어, English, 日本語, 简体中文) 및 도움말 메뉴 지원; AI 처리가 완료된 아티클은 목록에 `[AI]` 말머리 표시
+- **위키백과 랜덤 전용 리더 흐름**: `사이트 목록`에서 위키백과 랜덤 항목을 선택하면 아티클 목록을 건너뛰고 즉시 첫 번째 랜덤 문서 리더로 진입하며, 본문 끝에서 아래로 스크롤(또는 자동 스크롤)할 때마다 다음 랜덤 문서를 무한히 로드; 이전 글로 되돌아가면 방금 읽은 랜덤 문서도 다시 확인 가능하며, 더블탭 시 `사이트 목록`으로 바로 복귀
 - **안경 제스처 조작**:
   - 스크롤로 목록·본문 이동, 본문 끝/처음에서 스크롤 시 다음·이전 아티클로 자동 이동
+  - 일반 사이트의 마지막 아티클을 다 읽고 아래로 스크롤하면 **`모든 내용을 다 읽으셨습니다.`** 안내와 함께 **`뒤로 가기` / `새로 고침`** 선택 화면 표시
   - 사이트 또는 아티클 목록에서 길게 누르기(롱탭)로 해당 사이트 즉시 새로고침
   - 리더에서 한 번 탭으로 자동 스크롤 토글(또는 다음 페이지 이동), 두 번 탭으로 방금 읽던 아티클 위치의 목록으로 즉시 복귀
 - **4가지 이미지 표시 모드**: 첫 페이지 이미지 전용(커버, `288×144` 중앙 정렬), 첫 페이지만 본문 위 중앙 표시, 항상 표시, 끄기 지원; BT.601 16단계 그레이스케일 변환 및 항목별 밝기·이미지 크기 조절
@@ -47,11 +55,24 @@
 
 - **옵트인 브라우저 접속 및 홈 화면 설치**: `Server Settings`에서 **Enable PWA Web App**을 켜면 게이트웨이 서버 주소(`/`)로 스마트폰·태블릿·PC 브라우저에서 바로 접속할 수 있으며, `manifest.webmanifest`와 Service Worker(`sw.js`)를 통해 홈 화면에 단독 앱으로 설치 가능
 - **API 키 로그인 유지**: 서버에 API 토큰이 설정되어 있으면 로그인 화면을 표시하며, 인증된 API 키를 브라우저(`localStorage`)에 저장해 자동 로그인을 유지 (설정 시트에서 로그아웃 가능; `/api/*`는 항상 토큰 인증 강제)
+- **위키백과 랜덤 즉시 감상**: 위키백과 랜덤 소스 선택 시 바로 랜덤 문서 리더로 진입하며, 좌측 스와이프 또는 하단 **`다음 랜덤 →`** 버튼으로 무한히 다음 랜덤 문서를 탐색하고 뒤로가기 시 `사이트` 목록으로 바로 복귀
 - **테마 및 가독성**: **Auto(시스템 설정 연동) / Light / Dark** 3종 테마 및 4단계 글자 크기 조절 지원
 - **제스처 중심 조작**:
   - 목록: **당겨서 새로고침(Pull-to-Refresh)**, 왼쪽 가장자리 우측 스와이프(뒤로)
-  - 리더: **좌/우 스와이프**(다음/이전 아티클), 왼쪽 가장자리 우측 스와이프 또는 **더블탭**(아티클 목록으로 즉시 이동 + 진행 중 AI 취소), **롱프레스** 또는 하단 `AI` 버튼(AI 액션 바텀 시트), 데스크탑 키보드 단축키(`←`/`→`/`Esc`/`A`/`R`)
+  - 리더: **좌/우 스와이프**(다음/이전 아티클), 왼쪽 가장자리 우측 스와이프 또는 **더블탭**(목록으로 즉시 이동 + 진행 중 AI 취소), **롱프레스** 또는 하단 `AI` 버튼(AI 액션 바텀 시트), 데스크탑 키보드 단축키(`←`/`→`/`Esc`/`A`/`R`)
 - **실시간 SSE 스트리밍 AI**: 안경과 동일하게 번역·요약·사용자 지정 프롬프트 1~3 및 사이트 전역 `site_content` 자동 스트리밍, `원문 보기` 토글, `AI 중지` 지원
+
+## 고급: CORS Proxy
+
+Even Realities 안경 플러그인(WebView)에서 외부 API를 직접 호출할 때 발생하는 **CORS 제한**을 해결하기 위한 내장 프록시 서버 기능입니다.
+
+- **간편 등록 및 원클릭 프리셋**: 좌측 Sources의 **`+` → `CORS Proxy`**에서 **DKST Aircraft (`adsb.fi`)** 프리셋을 한 번에 추가하거나 원하는 외부 API용 커스텀 프록시 라우트를 생성할 수 있습니다.
+- **URL 템플릿 및 패스스루 모드**:
+  - **템플릿 모드**: 대상 URL에 `{lat}`, `{lon}`, `{radius}` 같은 플레이스홀더를 넣으면 클라이언트가 보낸 쿼리 파라미터로 안전하게 치환해 업스트림을 호출합니다.
+  - **패스스루 모드**: `/api/proxy/:slug/하위경로?쿼리` 형태로 요청하면 대상 베이스 URL 뒤에 경로와 쿼리를 그대로 전달합니다.
+- **보안·성능 보호**:
+  - 게이트웨이 메인 API 토큰(`Authorization: Bearer ...` 또는 `?token=...`)을 그대로 공유해 인증하며, `?token=`은 업스트림 전달 전 자동으로 제거합니다.
+  - 허용 HTTP 메서드 제한, 응답 캐시(TTL), Rate Limiting, 사설망 SSRF 차단을 내장하고 있으며, 설정 화면에서 프록시 URL 복사 및 즉시 테스트를 지원합니다.
 
 ## 게이트웨이 엔드포인트
 
@@ -62,15 +83,13 @@
 | `GET /api/sites` | 활성화된 사이트 목록 조회 |
 | `GET /api/sites/:id/articles` | 사이트 아티클 목록 조회 (`aiTitle`, `hasAiContent` 포함) |
 | `POST /api/sites/:id/refresh` | 사이트 즉시 새로고침 |
+| `POST /api/sites/:id/next-random` | 위키백과 랜덤 사이트의 다음 랜덤 문서 1건 즉시 조회 및 캐시 |
 | `GET /api/articles/:id` | 아티클 상세 본문 즉시 조회 (필요 시 온디맨드 추출, `aiContentPending` 포함) |
 | `POST /api/articles/:id/read` | 아티클 읽음 표시 |
 | `GET /api/ai/status` | AI 활성화 여부, 모델, 사용자 지정 프롬프트 상태 조회 |
 | `POST /api/articles/:id/ai` | 캐시된 아티클 전체에 AI 액션(`site_content`, `translate`, `summarize`, `custom1~3`) 실행 (JSON 및 SSE 스트리밍 지원) |
 | `GET /api/image?url=...` | 대표 이미지 리사이즈 프록시 (기본 `288×144`, `w`/`h` 지정 시 최대 `1200×1200`) |
-
-## 고급, CORS Proxy
-Even Realities 안경 플러그인의 CORS 문제를 해결하기 위한 프록시 서버를 지원합니다.
-
+| `ANY /api/proxy/:slug` (`/*`) | 등록된 CORS Proxy 라우트로 요청 중계 (`Access-Control-Allow-Origin: *`, 캐시·레이트 리밋·토큰 인증 지원) |
 
 ## 빠른 시작
 

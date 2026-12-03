@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS, normalizeServerUrl, sanitizeSettings, type ImageDispl
 import { installInteractionGuards } from './ui-interaction.ts';
 
 const VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.1';
+const DESKTOP_RELEASES_URL = 'https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases';
 
 let settings: Settings = { ...DEFAULT_SETTINGS };
 const settingsStore = new SettingsStore();
@@ -36,7 +37,6 @@ let glassesDiag = '';
 let batteryLevel: number | undefined;
 let currentPhotoBytes: number[] = [];
 let currentPhotoBlob: Blob | null = null;
-let currentPhotoPreviewUrl = '';
 let currentPhotoArticleId = '';
 let photoAbortController: AbortController | null = null;
 let photoGeneration = 0;
@@ -48,7 +48,6 @@ let listEntries: ListEntry[] = [];
 let uiMounted = false;
 let renderedLang: Language | null = null;
 let serverInputsDirty = false;
-let lastHudMarkup = '';
 
 const glasses = new GlassesDisplay(
   {
@@ -109,10 +108,6 @@ function cancelArticlePhoto(clearBlob = false) {
     photoAbortController = null;
   }
   currentPhotoBytes = [];
-  if (currentPhotoPreviewUrl) {
-    URL.revokeObjectURL(currentPhotoPreviewUrl);
-    currentPhotoPreviewUrl = '';
-  }
   if (clearBlob) {
     currentPhotoBlob = null;
     currentPhotoArticleId = '';
@@ -159,16 +154,6 @@ function activePhotoGeometry() {
     return coverPhotoGeometry(settings.imageScale);
   }
   return photoGeometry(currentVisibleLines(), settings.imageScale);
-}
-
-function setPhotoPreviewBytes(bytes: number[]) {
-  if (currentPhotoPreviewUrl) {
-    URL.revokeObjectURL(currentPhotoPreviewUrl);
-    currentPhotoPreviewUrl = '';
-  }
-  if (bytes.length > 0) {
-    currentPhotoPreviewUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
-  }
 }
 
 function startAutoScroll() {
@@ -777,7 +762,6 @@ async function loadArticlePhoto(articleId: number, imageUrl: string) {
     const rendered = await renderGrayscaleImage(blob, geom.width, geom.height, settings.imageBrightness);
     if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
     currentPhotoBytes = rendered;
-    setPhotoPreviewBytes(rendered);
     syncGlasses();
     syncStatusAndPreview();
   } catch {
@@ -785,7 +769,6 @@ async function loadArticlePhoto(articleId: number, imageUrl: string) {
     const blank = await blankImageBytes(geom.width, geom.height);
     if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
     currentPhotoBytes = blank;
-    setPhotoPreviewBytes([]);
     syncGlasses();
     syncStatusAndPreview();
   } finally {
@@ -820,7 +803,6 @@ async function rerenderCurrentPhoto() {
     : await blankImageBytes(geom.width, geom.height);
   if (gen !== photoGeneration || !settings.showImages || nav.screen !== 'reader') return;
   currentPhotoBytes = bytes;
-  setPhotoPreviewBytes(bytes);
   syncGlasses();
   syncStatusAndPreview();
 }
@@ -1000,6 +982,48 @@ function brightnessOptions(): string {
   return BRIGHTNESS_STEPS.map((b) => `<option value="${b}">${b * 25}%</option>`).join('');
 }
 
+function buildPwaUrl(): string {
+  const base = normalizeServerUrl(settings.serverUrl);
+  if (!base) return '';
+  const token = (settings.apiToken || '').trim();
+  return token ? `${base}/#token=${encodeURIComponent(token)}` : `${base}/`;
+}
+
+async function copyTextWithFeedback(text: string, btn: HTMLButtonElement | null) {
+  if (!text) return;
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch {
+      ok = false;
+    }
+  }
+  if (ok && btn) {
+    const prevKey = btn.dataset.i18n as I18nKey | undefined;
+    btn.textContent = t(settings.language, 'copied');
+    nativeTimers.setTimeout(() => {
+      if (prevKey) btn.textContent = t(settings.language, prevKey);
+    }, 1800);
+  }
+}
+
 function mountUI() {
   if (uiMounted) return;
   const root = document.getElementById('app');
@@ -1030,28 +1054,17 @@ function mountUI() {
           <button id="btn-test-server" class="btn" data-i18n="testConnection"></button>
         </div>
         <div id="server-message" class="hint" hidden></div>
+        <div id="glasses-diag" class="hint" hidden></div>
       </section>
 
-      <section class="card">
+      <section id="card-pwa" class="card" hidden>
+        <h2 data-i18n="pwaCard"></h2>
+        <p class="info-desc" data-i18n="pwaDesc"></p>
+        <a id="pwa-url-display" class="url-box" href="#" target="_blank" rel="noopener noreferrer"></a>
         <div class="row">
-          <h2 style="flex:2;" data-i18n="previewCard"></h2>
-          <button id="btn-refresh" class="btn" style="flex:0 0 auto;padding:6px 10px;" data-i18n="refresh"></button>
+          <a id="btn-open-pwa" class="btn primary link-btn" href="#" target="_blank" rel="noopener noreferrer" data-i18n="openExternalBrowser"></a>
+          <button id="btn-copy-pwa" class="btn" type="button" data-i18n="copyUrl"></button>
         </div>
-        <div id="hud-preview" class="hud-preview" data-screen="sites">
-          <div class="hud-top">
-            <span id="hud-top-left"></span>
-            <span id="hud-top-right"></span>
-          </div>
-          <div id="hud-content"></div>
-        </div>
-        <div class="row">
-          <button id="btn-back" class="btn"></button>
-          <button id="btn-prev" class="btn">▲</button>
-          <button id="btn-auto" class="btn"></button>
-          <button id="btn-ai" class="btn"></button>
-          <button id="btn-next" class="btn">▼</button>
-        </div>
-        <div id="glasses-diag" class="hint" hidden></div>
       </section>
 
       <section class="card">
@@ -1120,6 +1133,16 @@ function mountUI() {
         </div>
       </section>
 
+      <section id="card-desktop-app" class="card">
+        <h2 data-i18n="desktopAppCard"></h2>
+        <p class="info-desc" data-i18n="desktopAppDesc"></p>
+        <a id="releases-url-link" class="url-box" href="${DESKTOP_RELEASES_URL}" target="_blank" rel="noopener noreferrer">${DESKTOP_RELEASES_URL}</a>
+        <div class="row">
+          <a id="btn-open-releases" class="btn primary link-btn" href="${DESKTOP_RELEASES_URL}" target="_blank" rel="noopener noreferrer" data-i18n="openDownloadPage"></a>
+          <button id="btn-copy-releases" class="btn" type="button" data-i18n="copyUrl"></button>
+        </div>
+      </section>
+
       <footer class="footer">DKST Even Web Gateway v${escapeHtml(VERSION)} · Copyright (C) 2026 DINKI'ssTyle</footer>
     </div>
   `;
@@ -1155,38 +1178,12 @@ function mountUI() {
     syncStatusAndPreview();
   });
 
-  root.querySelector('#btn-refresh')?.addEventListener('click', async () => {
-    if (nav.screen === 'articles' && nav.selectedSite) {
-      await refreshCurrentSiteArticles();
-    } else {
-      await loadSites(true);
-    }
-    glasses.forceResync();
+  root.querySelector<HTMLButtonElement>('#btn-copy-pwa')?.addEventListener('click', (e) => {
+    void copyTextWithFeedback(buildPwaUrl(), e.currentTarget as HTMLButtonElement);
   });
 
-  root.querySelector('#hud-content')?.addEventListener('click', (event) => {
-    const btn = (event.target as Element | null)?.closest<HTMLElement>('[data-hud-idx]');
-    if (!btn) return;
-    const idx = Number(btn.dataset.hudIdx);
-    if (Number.isFinite(idx)) {
-      syncGlasses(true);
-      void handleListSelect(idx);
-    }
-  });
-
-  root.querySelector('#btn-back')?.addEventListener('click', () => handleBackOrExit(true));
-  root.querySelector('#btn-prev')?.addEventListener('click', () => handleReaderScroll(-1, true));
-  root.querySelector('#btn-next')?.addEventListener('click', () => handleReaderScroll(1, true));
-  root.querySelector('#btn-auto')?.addEventListener('click', () => {
-    if (nav.autoScrolling) stopAutoScroll();
-    else startAutoScroll();
-  });
-  root.querySelector('#btn-ai')?.addEventListener('click', () => {
-    if (aiBusy) {
-      cancelAIRequest(true, true);
-    } else {
-      handleMenuClick(MENU_ID_AI, true);
-    }
+  root.querySelector<HTMLButtonElement>('#btn-copy-releases')?.addEventListener('click', (e) => {
+    void copyTextWithFeedback(DESKTOP_RELEASES_URL, e.currentTarget as HTMLButtonElement);
   });
 
   root.querySelector('#sel-lang')?.addEventListener('change', (e) => {
@@ -1286,7 +1283,6 @@ function syncStatusAndPreview() {
   if (!uiMounted) return;
   const lang = settings.language;
   const tr = (k: I18nKey) => t(lang, k);
-  const frame = buildFrame();
 
   const pillServer = document.getElementById('pill-server');
   if (pillServer) {
@@ -1313,57 +1309,23 @@ function syncStatusAndPreview() {
     }
   }
 
-  const hudPreview = document.getElementById('hud-preview');
-  if (hudPreview) hudPreview.dataset.screen = frame.mode;
-
-  const topLeft = document.getElementById('hud-top-left');
-  if (topLeft) topLeft.textContent = frame.headerLeft;
-
-  const topRight = document.getElementById('hud-top-right');
-  if (topRight) topRight.textContent = `${frame.time} | ${frame.battery}`;
-
-  const inlineImgHtml =
-    frame.mode === 'reader' && !frame.coverOnly && frame.showImages && currentPhotoPreviewUrl
-      ? `<div class="hud-reader-inline-img"><img src="${currentPhotoPreviewUrl}" alt="photo" /></div>`
-      : '';
-  const hudMarkup =
-    frame.mode === 'reader'
-      ? frame.coverOnly
-        ? `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div><div class="hud-reader-cover">${currentPhotoPreviewUrl ? `<img src="${currentPhotoPreviewUrl}" alt="cover" />` : '<span>[IMAGE]</span>'}</div>`
-        : `<div class="hud-reader-title">${escapeHtml(frame.title || '')}</div>${inlineImgHtml}<div class="hud-reader-body">${escapeHtml(frame.body || '')}</div>`
-      : `<div class="hud-list">${(frame.listItems || [])
-          .map((item, idx) => `<button class="hud-list-item" data-hud-idx="${idx}">${escapeHtml(item)}</button>`)
-          .join('')}</div>`;
-
-  const hudContent = document.getElementById('hud-content');
-  if (hudContent && hudMarkup !== lastHudMarkup) {
-    hudContent.innerHTML = hudMarkup;
-    lastHudMarkup = hudMarkup;
-  }
-
-  const btnBack = document.getElementById('btn-back') as HTMLButtonElement | null;
-  if (btnBack) {
-    btnBack.textContent = `← ${tr('back')}`;
-    btnBack.disabled = nav.screen === 'sites';
-  }
-  const btnPrev = document.getElementById('btn-prev') as HTMLButtonElement | null;
-  if (btnPrev) btnPrev.disabled = nav.screen !== 'reader';
-
-  const btnNext = document.getElementById('btn-next') as HTMLButtonElement | null;
-  if (btnNext) btnNext.disabled = nav.screen !== 'reader';
-
-  const btnAuto = document.getElementById('btn-auto') as HTMLButtonElement | null;
-  if (btnAuto) {
-    btnAuto.textContent = nav.autoScrolling ? tr('autoOn') : tr('autoOff');
-    btnAuto.className = `btn ${nav.autoScrolling ? 'active' : ''}`.trim();
-    btnAuto.disabled = nav.screen !== 'reader';
-  }
-
-  const btnAI = document.getElementById('btn-ai') as HTMLButtonElement | null;
-  if (btnAI) {
-    btnAI.textContent = aiBusy ? tr('aiStop') : tr('aiBtn');
-    btnAI.className = `btn ${aiBusy ? 'active' : ''}`.trim();
-    btnAI.disabled = !aiBusy && (nav.screen !== 'reader' || nav.helpMode || !aiStatus.enabled);
+  const pwaCard = document.getElementById('card-pwa');
+  const pwaUrl = buildPwaUrl();
+  const baseUrl = normalizeServerUrl(settings.serverUrl);
+  if (pwaCard) {
+    const showPwa = serverConnected && Boolean(pwaUrl);
+    pwaCard.hidden = !showPwa;
+    if (showPwa) {
+      const pwaDisplay = document.getElementById('pwa-url-display') as HTMLAnchorElement | null;
+      if (pwaDisplay) {
+        pwaDisplay.href = pwaUrl;
+        pwaDisplay.textContent = `${baseUrl}/`;
+      }
+      const btnOpenPwa = document.getElementById('btn-open-pwa') as HTMLAnchorElement | null;
+      if (btnOpenPwa) {
+        btnOpenPwa.href = pwaUrl;
+      }
+    }
   }
 
   const diagEl = document.getElementById('glasses-diag');

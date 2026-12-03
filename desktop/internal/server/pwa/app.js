@@ -547,8 +547,30 @@
 
   // --- Boot & Login ---
 
+  function extractHashToken() {
+    try {
+      const raw = (window.location.hash || "").replace(/^#/, "");
+      if (!raw) return "";
+      const params = new URLSearchParams(raw);
+      const tok = (params.get("token") || "").trim();
+      if (tok) {
+        const cleanUrl = window.location.pathname + window.location.search;
+        window.history.replaceState(null, "", cleanUrl);
+      }
+      return tok;
+    } catch (_) {
+      return "";
+    }
+  }
+
   async function checkAuthAndBoot() {
-    state.token = storageGet(STORAGE_TOKEN_KEY, "").trim();
+    const hashToken = extractHashToken();
+    if (hashToken) {
+      state.token = hashToken;
+      storageSet(STORAGE_TOKEN_KEY, hashToken);
+    } else {
+      state.token = storageGet(STORAGE_TOKEN_KEY, "").trim();
+    }
     showBootScreen(t("connecting"), false);
     try {
       const res = await fetch("/api/health", {
