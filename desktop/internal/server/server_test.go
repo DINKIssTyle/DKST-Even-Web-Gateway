@@ -813,3 +813,74 @@ func TestGatewayCORSProxyRoute(t *testing.T) {
 		t.Fatalf("expected 404 for unknown slug, got %d", rec.Code)
 	}
 }
+
+func TestWikipediaRandomNextEndpoint(t *testing.T) {
+	mockWiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/w/api.php" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"query": {
+				"pages": {
+					"42": {
+						"pageid": 42,
+						"title": "Seoul",
+						"fullurl": "https://en.wikipedia.org/wiki/Seoul",
+						"extract": "Seoul is the capital city of South Korea.\n\nIt sits along the Han River.",
+						"thumbnail": {"source": "https://upload.wikimedia.org/seoul.jpg"}
+					}
+				}
+			}
+		}`))
+	}))
+	defer mockWiki.Close()
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+
+	_, _ = st.SaveServerConfig(store.ServerConfig{
+		Host:                "127.0.0.1",
+		Port:                4174,
+		AllowPrivateNetwork: true,
+	})
+
+	site, err := st.CreateSite(store.Site{
+		Name:    "Wikipedia (EN)",
+		URL:     mockWiki.URL,
+		Kind:    store.SiteKindWikipediaRandom,
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("create wiki site: %v", err)
+	}
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	handler := gw.Handler()
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/sites/"+strconv.FormatInt(site.ID, 10)+"/next-random", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from next-random, got %d %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Article store.Article `json:"article"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.Article.ID == 0 || payload.Article.Title != "Seoul" {
+		t.Fatalf("unexpected article: %+v", payload.Article)
+	}
+	if !strings.Contains(payload.Article.ContentText, "Han River") {
+		t.Fatalf("expected full extract in contentText, got %q", payload.Article.ContentText)
+	}
+	if payload.Article.ImageURL != "https://upload.wikimedia.org/seoul.jpg" {
+		t.Fatalf("unexpected imageUrl: %q", payload.Article.ImageURL)
+	}
+}

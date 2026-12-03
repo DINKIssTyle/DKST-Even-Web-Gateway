@@ -4,10 +4,11 @@ package store
 type SiteKind string
 
 const (
-	SiteKindAuto       SiteKind = "auto"
-	SiteKindRSS        SiteKind = "rss"
-	SiteKindHTMLList   SiteKind = "html_list"
-	SiteKindSinglePage SiteKind = "single_page"
+	SiteKindAuto            SiteKind = "auto"
+	SiteKindRSS             SiteKind = "rss"
+	SiteKindHTMLList        SiteKind = "html_list"
+	SiteKindSinglePage      SiteKind = "single_page"
+	SiteKindWikipediaRandom SiteKind = "wikipedia_random"
 )
 
 // RenderMode defines whether a site is fetched with plain HTTP or headless Chrome.

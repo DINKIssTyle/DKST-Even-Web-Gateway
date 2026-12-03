@@ -226,14 +226,26 @@ func (s *Service) fetchPage(ctx context.Context, rawURL string, mode store.Rende
 
 // ScrapeSite fetches and parses articles for a site without persisting them (used for both refresh and preview test).
 func (s *Service) ScrapeSite(ctx context.Context, site store.Site) (string, string, []store.Article, error) {
-	res, err := s.fetchPage(ctx, site.URL, site.RenderMode)
-	if err != nil {
-		return "", "", nil, err
-	}
-
 	kind := site.Kind
 	if kind == "" {
 		kind = store.SiteKindAuto
+	}
+
+	if kind == store.SiteKindWikipediaRandom {
+		count := site.MaxArticles
+		if count <= 0 || count > 20 {
+			count = 15
+		}
+		articles, err := FetchWikipediaRandomArticles(ctx, s.fetcher, site, count, false)
+		if err != nil {
+			return string(store.SiteKindWikipediaRandom), site.URL, nil, err
+		}
+		return string(store.SiteKindWikipediaRandom), site.URL, articles, nil
+	}
+
+	res, err := s.fetchPage(ctx, site.URL, site.RenderMode)
+	if err != nil {
+		return "", "", nil, err
 	}
 
 	// Single page mode: treat the registered URL itself as one readable article.
@@ -565,6 +577,24 @@ func (s *Service) fetchAndCacheArticleContent(ctx context.Context, article store
 	if err != nil {
 		return article, nil
 	}
+	if site.Kind == store.SiteKindWikipediaRandom {
+		fullText, thumb, wikiErr := FetchWikipediaFullText(ctx, s.fetcher, site.URL, article.Title)
+		if wikiErr == nil && strings.TrimSpace(fullText) != "" {
+			article.ContentText = fullText
+			if thumb != "" {
+				article.ImageURL = thumb
+			}
+			_ = s.store.UpdateArticleContent(article.ID, article.ContentText, article.ImageURL)
+			s.annotateArticleAIState(&article)
+			return article, nil
+		}
+		if article.Summary != "" {
+			article.ContentText = article.Summary
+			s.annotateArticleAIState(&article)
+			return article, nil
+		}
+		return article, wikiErr
+	}
 	res, err := s.fetchPage(ctx, article.URL, site.RenderMode)
 	if err != nil {
 		// Fall back to summary if upstream fetch fails
@@ -598,6 +628,49 @@ func (s *Service) fetchAndCacheArticleContent(ctx context.Context, article store
 	}
 	s.annotateArticleAIState(&article)
 	return article, nil
+}
+
+// FetchNextRandomArticle fetches one fresh random Wikipedia article with full plain text,
+// persists it into SQLite for the site, and returns it ready for the reader (including AI pending state).
+func (s *Service) FetchNextRandomArticle(ctx context.Context, siteID int64) (store.Article, error) {
+	site, err := s.store.GetSite(siteID)
+	if err != nil {
+		return store.Article{}, err
+	}
+	if site.Kind != store.SiteKindWikipediaRandom {
+		return store.Article{}, errors.New("site is not a wikipedia_random source")
+	}
+
+	arts, err := FetchWikipediaRandomArticles(ctx, s.fetcher, site, 1, true)
+	if err != nil {
+		return store.Article{}, err
+	}
+	if len(arts) == 0 {
+		return store.Article{}, errors.New("no random wikipedia article returned")
+	}
+
+	keep := site.MaxArticles
+	if keep < 10 {
+		keep = 20
+	}
+	if err := s.store.UpsertArticles(site.ID, arts[:1], keep); err != nil {
+		return store.Article{}, err
+	}
+	_ = s.store.UpdateSiteFetchStatus(site.ID, time.Now().UTC().Format(time.RFC3339), "")
+
+	latest, err := s.store.ListArticles(site.ID, 1, 0)
+	if err != nil || len(latest) == 0 {
+		return store.Article{}, errors.New("failed to load saved wikipedia article")
+	}
+	full, err := s.store.GetArticle(latest[0].ID)
+	if err != nil {
+		return store.Article{}, err
+	}
+	if strings.TrimSpace(site.TitleAIPrompt) != "" {
+		go s.processSiteAITitles(site.ID, site.TitleAIPrompt)
+	}
+	s.annotateArticleAIState(&full)
+	return full, nil
 }
 
 // annotateArticleAIState clears stale AI fields (when a site's prompt changed) and marks

@@ -41,7 +41,10 @@
       openOriginal: "원문 열기",
       prevArticle: "← 이전 글",
       nextArticle: "다음 글 →",
+      nextRandom: "다음 랜덤 →",
       backToList: "목록",
+      backToSites: "사이트",
+      wikiRandomSubtitle: "위키백과 랜덤 문서",
       noContent: "본문 내용이 없습니다.",
       aiSheetTitle: "AI 작업",
       aiTranslate: "사용자 언어로 번역",
@@ -95,7 +98,10 @@
       openOriginal: "Open Original",
       prevArticle: "← Prev",
       nextArticle: "Next →",
+      nextRandom: "Next Random →",
       backToList: "List",
+      backToSites: "Sites",
+      wikiRandomSubtitle: "Wikipedia Random",
       noContent: "No content available.",
       aiSheetTitle: "AI Actions",
       aiTranslate: "Translate to My Language",
@@ -494,6 +500,10 @@
     }
   }
 
+  function isWikipediaRandomSite(site) {
+    return Boolean(site && site.kind === "wikipedia_random");
+  }
+
   function updateTopbarTitle() {
     if (state.view === "sites") {
       el.topbarTitle.textContent = t("appName");
@@ -512,7 +522,14 @@
       el.topbarTitle.textContent = state.currentSite
         ? state.currentSite.name
         : t("appName");
-      if (state.currentArticleIndex >= 0 && state.articles.length > 0) {
+      if (isWikipediaRandomSite(state.currentSite)) {
+        if (state.currentArticleIndex >= 0) {
+          el.topbarSubtitle.textContent = `#${state.currentArticleIndex + 1}`;
+          el.topbarSubtitle.classList.remove("hidden");
+        } else {
+          el.topbarSubtitle.classList.add("hidden");
+        }
+      } else if (state.currentArticleIndex >= 0 && state.articles.length > 0) {
         el.topbarSubtitle.textContent = `${state.currentArticleIndex + 1} / ${state.articles.length}`;
         el.topbarSubtitle.classList.remove("hidden");
       } else {
@@ -684,10 +701,13 @@
         nameRow.appendChild(aiTag);
       }
 
+      const isWiki = isWikipediaRandomSite(site);
       const meta = document.createElement("div");
       meta.className = "site-meta";
       const countSpan = document.createElement("span");
-      countSpan.textContent = t("articlesCount", site.articleCount || 0, site.unreadCount || 0);
+      countSpan.textContent = isWiki
+        ? t("wikiRandomSubtitle")
+        : t("articlesCount", site.articleCount || 0, site.unreadCount || 0);
       meta.appendChild(countSpan);
 
       if (site.lastFetchedAt) {
@@ -710,8 +730,13 @@
 
       const badge = document.createElement("span");
       const unread = site.unreadCount || 0;
-      badge.className = "count-badge" + (unread > 0 ? " has-unread" : "");
-      badge.textContent = String(unread > 0 ? unread : site.articleCount || 0);
+      if (isWiki) {
+        badge.className = "count-badge";
+        badge.textContent = "∞";
+      } else {
+        badge.className = "count-badge" + (unread > 0 ? " has-unread" : "");
+        badge.textContent = String(unread > 0 ? unread : site.articleCount || 0);
+      }
       right.appendChild(badge);
 
       const chev = document.createElement("span");
@@ -730,10 +755,81 @@
   async function openSite(site) {
     state.currentSite = site;
     state.articles = [];
+    state.currentArticleIndex = -1;
     state.scrollPositions.articles = 0;
+    if (isWikipediaRandomSite(site)) {
+      await openNextRandomWikipedia();
+      return;
+    }
     setView("articles");
     renderArticles();
     await loadArticles(site.id, false);
+  }
+
+  async function openNextRandomWikipedia() {
+    const site = state.currentSite;
+    if (!site || !isWikipediaRandomSite(site)) return;
+    abortAIStream();
+    closeSheets();
+
+    const loadSeq = ++state.articleLoadSeq;
+    state.viewingAI = { active: false, label: "", title: "", text: "" };
+    state.currentArticle = {
+      id: 0,
+      siteId: site.id,
+      title: site.name || t("wikiRandomSubtitle"),
+      url: "",
+      author: "",
+      publishedAt: "",
+      summary: "",
+      contentText: "",
+      imageUrl: "",
+    };
+
+    setView("reader");
+    renderReaderShell(state.currentArticle, true);
+
+    try {
+      const data = await apiRequest(`/api/sites/${site.id}/next-random`, {
+        method: "POST",
+      });
+      if (loadSeq !== state.articleLoadSeq) return;
+      const full = data.article;
+      if (!full) throw new Error(t("noContent"));
+
+      const existingIdx = state.articles.findIndex((a) => a.id === full.id);
+      if (existingIdx >= 0) {
+        state.articles[existingIdx] = full;
+        state.currentArticleIndex = existingIdx;
+      } else {
+        state.articles.push(full);
+        state.currentArticleIndex = state.articles.length - 1;
+      }
+      state.currentArticle = full;
+
+      if (full.aiContent) {
+        state.viewingAI = {
+          active: true,
+          label: t("aiProcessedLabel"),
+          title: full.aiTitle || full.title,
+          text: full.aiContent,
+        };
+      }
+
+      renderReaderShell(full, false);
+      markArticleRead(full.id);
+
+      if (full.aiContentPending) {
+        startArticleAI("site_content");
+      }
+    } catch (err) {
+      if (loadSeq !== state.articleLoadSeq) return;
+      el.readerLoading.classList.add("hidden");
+      el.btnNextArticle.disabled = false;
+      if (err.status !== 401) {
+        showToast(err.message || t("networkError"));
+      }
+    }
   }
 
   let aiTitlePollTimer = null;
@@ -989,10 +1085,14 @@
     }
 
     // Footer prev/next buttons
+    const isWiki = isWikipediaRandomSite(state.currentSite);
     el.btnPrevArticle.disabled = state.currentArticleIndex <= 0;
-    el.btnNextArticle.disabled =
-      state.currentArticleIndex < 0 ||
-      state.currentArticleIndex >= state.articles.length - 1;
+    el.btnNextArticle.disabled = isWiki
+      ? isLoading
+      : state.currentArticleIndex < 0 ||
+        state.currentArticleIndex >= state.articles.length - 1;
+    el.btnNextArticle.textContent = isWiki ? t("nextRandom") : t("nextArticle");
+    el.btnBackListFooter.textContent = isWiki ? t("backToSites") : t("backToList");
 
     updateTopbarTitle();
     updateReadingProgress();
@@ -1022,6 +1122,10 @@
       return;
     }
     if (target >= state.articles.length) {
+      if (isWikipediaRandomSite(state.currentSite)) {
+        openNextRandomWikipedia();
+        return;
+      }
       showToast(t("lastArticle"), 1500);
       return;
     }
@@ -1035,7 +1139,12 @@
     }
     if (state.view === "reader") {
       abortAIStream();
-      setView("articles");
+      if (isWikipediaRandomSite(state.currentSite)) {
+        setView("sites");
+        renderSites();
+      } else {
+        setView("articles");
+      }
     } else if (state.view === "articles") {
       setView("sites");
       renderSites();

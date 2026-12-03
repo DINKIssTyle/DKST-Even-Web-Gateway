@@ -215,7 +215,7 @@ export class GlassesDisplay {
           }
 
           const currentMode = this.latest?.mode ?? 'sites';
-          if (currentMode === 'sites' || currentMode === 'articles' || currentMode === 'ai_menu') {
+          if (currentMode === 'sites' || currentMode === 'articles' || currentMode === 'ai_menu' || currentMode === 'end_of_list') {
             if (typeof event.listEvent?.currentSelectItemIndex === 'number') {
               this.lastListIndex = event.listEvent.currentSelectItemIndex;
             }
@@ -362,7 +362,7 @@ export class GlassesDisplay {
   private buildLayout(frame: GlassesFrame) {
     const header = buildHeaderLayout(frame.headerLeft, frame.time, frame.battery);
 
-    if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu') {
+    if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu' || frame.mode === 'end_of_list') {
       const items = (frame.listItems?.length ? frame.listItems : [' '])
         .slice(0, 20)
         .map((label) => truncateListItem(label));
@@ -546,7 +546,7 @@ export class GlassesDisplay {
       this.reportDiag(`rebuild=${ok} mode=${frame.mode} items=${frame.listItems?.length ?? 0}`);
       if (!ok) throw new Error('Layout rebuild failed');
       this.layoutSignature = sig;
-      if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu') {
+      if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu' || frame.mode === 'end_of_list') {
         this.lastListIndex = 0;
       }
       this.syncCacheFromFrame(frame);

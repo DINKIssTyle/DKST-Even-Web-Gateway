@@ -163,7 +163,7 @@ func normalizeSite(site *Site) {
 	site.Name = strings.TrimSpace(site.Name)
 	site.URL = strings.TrimSpace(site.URL)
 	switch site.Kind {
-	case SiteKindAuto, SiteKindRSS, SiteKindHTMLList, SiteKindSinglePage:
+	case SiteKindAuto, SiteKindRSS, SiteKindHTMLList, SiteKindSinglePage, SiteKindWikipediaRandom:
 	default:
 		site.Kind = SiteKindAuto
 	}

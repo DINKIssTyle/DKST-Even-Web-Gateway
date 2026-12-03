@@ -1,12 +1,12 @@
 import type { AICustomPromptInfo, GatewayArticleDetail, GatewayArticleSummary, GatewaySite } from './api.ts';
 import { truncateListItem, visibleText, wrapLines } from './display-lines.ts';
 
-export type ScreenMode = 'sites' | 'articles' | 'reader' | 'ai_menu';
+export type ScreenMode = 'sites' | 'articles' | 'reader' | 'ai_menu' | 'end_of_list';
 
 export const PAGE_SIZE = 16;
 
 export interface ListEntry {
-  kind: 'item' | 'prev' | 'next' | 'help' | 'ai_action';
+  kind: 'item' | 'prev' | 'next' | 'help' | 'ai_action' | 'end_back' | 'end_refresh';
   label: string;
   itemIndex?: number;
   action?: string;
@@ -88,6 +88,17 @@ export class NavigationState {
     return true;
   }
 
+  openEndOfList(): boolean {
+    if (this.screen !== 'reader' || this.helpMode || !this.selectedSite) return false;
+    this.autoScrolling = false;
+    this.aiViewActive = false;
+    this.aiViewLabel = '';
+    this.originalArticle = undefined;
+    this.message = '';
+    this.screen = 'end_of_list';
+    return true;
+  }
+
   applyAIResult(label: string, title: string, contentText: string, preserveOffset = false) {
     if (!this.currentArticle) return;
     const wasAIView = this.aiViewActive;
@@ -156,6 +167,10 @@ export class NavigationState {
     this.screen = 'reader';
   }
 
+  isWikipediaRandom(): boolean {
+    return this.selectedSite?.kind === 'wikipedia_random';
+  }
+
   /** Returns true if navigated back, false if already at root (caller may exit glasses app). */
   goBack(): boolean {
     this.autoScrolling = false;
@@ -164,9 +179,22 @@ export class NavigationState {
       this.screen = 'reader';
       return true;
     }
+    if (this.screen === 'end_of_list') {
+      if (this.currentArticle) {
+        const idx = this.articles.findIndex((a) => a.id === this.currentArticle?.id);
+        if (idx >= 0) {
+          this.articleOffset = idx;
+        }
+      }
+      this.screen = 'articles';
+      return true;
+    }
     if (this.screen === 'reader') {
-      if (this.helpMode) {
+      if (this.helpMode || this.isWikipediaRandom()) {
         this.helpMode = false;
+        this.aiViewActive = false;
+        this.aiViewLabel = '';
+        this.originalArticle = undefined;
         this.currentArticle = undefined;
         this.screen = 'sites';
         return true;
@@ -218,9 +246,13 @@ export class NavigationState {
     }
     const step = stepMode === 'page' ? Math.max(1, visibleLines) : 1;
     const maxStart = Math.max(0, this.bodyLines.length - visibleLines);
-    const next = Math.max(0, Math.min(maxStart, this.lineOffset + delta * step));
-    if (next === this.lineOffset) return false;
-    this.lineOffset = next;
+    if (delta > 0) {
+      if (this.lineOffset >= maxStart) return false;
+      this.lineOffset = Math.min(maxStart, this.lineOffset + step);
+      return true;
+    }
+    if (this.lineOffset <= 0) return false;
+    this.lineOffset = Math.max(0, this.lineOffset - step);
     return true;
   }
 
@@ -268,7 +300,7 @@ export class NavigationState {
 
   buildSiteListEntries(prevLabel: string, nextLabel: string, emptyLabel: string, helpLabel?: string): ListEntry[] {
     const entries = paginateEntries(
-      this.sites.map((s) => `${s.name} (${s.articleCount})`),
+      this.sites.map((s) => (s.kind === 'wikipedia_random' ? s.name : `${s.name} (${s.articleCount})`)),
       this.sitePage,
       prevLabel,
       nextLabel,
@@ -314,6 +346,13 @@ export class NavigationState {
       });
     }
     return entries;
+  }
+
+  buildEndOfListEntries(backLabel: string, refreshLabel: string): ListEntry[] {
+    return [
+      { kind: 'end_back', label: truncateListItem(backLabel) },
+      { kind: 'end_refresh', label: truncateListItem(refreshLabel) },
+    ];
   }
 
   snapshot(): NavigationSnapshot {

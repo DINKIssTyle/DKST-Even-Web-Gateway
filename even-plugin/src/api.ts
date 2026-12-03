@@ -160,6 +160,11 @@ export class GatewayClient {
     return this.requestJson(`/api/sites/${siteId}/refresh`, 'POST', signal, 25000);
   }
 
+  async nextRandomArticle(siteId: number, signal?: AbortSignal): Promise<GatewayArticleDetail> {
+    const data = await this.requestJson<{ article: GatewayArticleDetail }>(`/api/sites/${siteId}/next-random`, 'POST', signal, 15000);
+    return data.article;
+  }
+
   async getArticle(articleId: number, signal?: AbortSignal): Promise<GatewayArticleDetail> {
     const data = await this.requestJson<{ article: GatewayArticleDetail }>(`/api/articles/${articleId}`, 'GET', signal, 15000);
     return data.article;

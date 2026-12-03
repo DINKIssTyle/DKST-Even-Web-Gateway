@@ -56,6 +56,9 @@ const dict = {
     aiCancelled: 'AI 취소됨',
     aiOriginal: '원문 보기',
     aiNotConfigured: 'AI 미설정',
+    endOfListTitle: '모든 내용을 다 읽으셨습니다.',
+    endOfListBack: '뒤로 가기',
+    endOfListRefresh: '새로 고침',
     helpMenu: '[? 도움말]',
     helpTitle: 'DKST Even Web Gateway 도움말',
     helpBody:
@@ -118,6 +121,9 @@ const dict = {
     aiCancelled: 'AI cancelled',
     aiOriginal: 'Original',
     aiNotConfigured: 'AI not configured',
+    endOfListTitle: 'All caught up.',
+    endOfListBack: 'Go Back',
+    endOfListRefresh: 'Refresh',
     helpMenu: '[? Help]',
     helpTitle: 'DKST Even Web Gateway Help',
     helpBody:
@@ -180,6 +186,9 @@ const dict = {
     aiCancelled: 'AI キャンセル',
     aiOriginal: '原文を見る',
     aiNotConfigured: 'AI 未設定',
+    endOfListTitle: 'すべて読み終わりました。',
+    endOfListBack: '戻る',
+    endOfListRefresh: '更新',
     helpMenu: '[? ヘルプ]',
     helpTitle: 'DKST Even Web Gateway ヘルプ',
     helpBody:
@@ -242,6 +251,9 @@ const dict = {
     aiCancelled: 'AI 已取消',
     aiOriginal: '查看原文',
     aiNotConfigured: '未配置 AI',
+    endOfListTitle: '已阅读全部内容。',
+    endOfListBack: '返回',
+    endOfListRefresh: '刷新',
     helpMenu: '[? 帮助]',
     helpTitle: 'DKST Even Web Gateway 帮助',
     helpBody:

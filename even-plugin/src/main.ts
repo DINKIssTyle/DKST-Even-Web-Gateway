@@ -1,5 +1,5 @@
 import './styles.css';
-import { GatewayClient, type AIStatusResponse } from './api.ts';
+import { GatewayClient, type AIStatusResponse, type GatewaySite } from './api.ts';
 import { BRIGHTNESS_STEPS, IMAGE_SCALE_STEPS, type Brightness, type ImageScale } from './appearance.ts';
 import { GlassesDisplay, type GlassesFrame, type GlassesMenuItem, type GlassesStatusKey } from './glasses.ts';
 import { t, type I18nKey } from './i18n.ts';
@@ -182,6 +182,13 @@ function startAutoScroll() {
       stopAutoScroll();
       if (nextArt) {
         void openArticle(nextArt.id, true);
+      } else if (nav.isWikipediaRandom() && nav.selectedSite) {
+        void openNextRandomWikipedia(nav.selectedSite, true);
+      } else if (!nav.helpMode && nav.selectedSite && nav.openEndOfList()) {
+        cancelAIRequest(false);
+        cancelArticlePhoto(true);
+        syncGlasses();
+        syncStatusAndPreview();
       }
       return;
     }
@@ -213,6 +220,13 @@ function handleReaderScroll(delta: -1 | 1, forceForeground = false) {
   const adjacent = nav.adjacentArticle(delta);
   if (adjacent) {
     void openArticle(adjacent.id, false, forceForeground);
+  } else if (delta === 1 && nav.isWikipediaRandom() && nav.selectedSite) {
+    void openNextRandomWikipedia(nav.selectedSite, false, forceForeground);
+  } else if (delta === 1 && !nav.helpMode && nav.selectedSite && nav.openEndOfList()) {
+    cancelAIRequest(false);
+    cancelArticlePhoto(true);
+    syncGlasses(forceForeground);
+    syncStatusAndPreview();
   }
 }
 
@@ -462,6 +476,12 @@ async function handleListSelect(listIndex: number) {
     if (entry.itemIndex === undefined || entry.itemIndex < 0) return;
     const site = nav.sites[entry.itemIndex];
     if (!site) return;
+    if (site.kind === 'wikipedia_random') {
+      nav.selectedSite = site;
+      nav.articles = [];
+      await openNextRandomWikipedia(site);
+      return;
+    }
     await openSite(site.id);
     return;
   }
@@ -469,6 +489,17 @@ async function handleListSelect(listIndex: number) {
   if (nav.screen === 'ai_menu') {
     if (entry.kind === 'ai_action' && entry.action) {
       await runAIAction(entry.action);
+    }
+    return;
+  }
+
+  if (nav.screen === 'end_of_list') {
+    if (entry.kind === 'end_back') {
+      nav.goBack();
+      syncGlasses();
+      syncStatusAndPreview();
+    } else if (entry.kind === 'end_refresh') {
+      await refreshCurrentSiteArticles();
     }
     return;
   }
@@ -625,6 +656,56 @@ async function openSite(siteId: number) {
     if (gen === navGeneration) {
       nav.loading = false;
       syncGlasses();
+      syncStatusAndPreview();
+    }
+  }
+}
+
+async function openNextRandomWikipedia(site: GatewaySite, resumeAutoScroll = false, forceForeground = false) {
+  const { gen, signal } = beginNavRequest();
+  cancelAIRequest(false);
+  cancelArticlePhoto(true);
+  nav.selectedSite = site;
+  nav.loading = true;
+  nav.message = '';
+  syncGlasses(forceForeground);
+  syncStatusAndPreview();
+  try {
+    const [detail] = await Promise.all([api.nextRandomArticle(site.id, signal), refreshAIStatus(signal)]);
+    if (gen !== navGeneration) return;
+    if (!nav.articles.some((a) => a.id === detail.id)) {
+      nav.articles.push({
+        id: detail.id,
+        siteId: detail.siteId,
+        title: detail.title,
+        aiTitle: detail.aiTitle,
+        url: detail.url,
+        author: detail.author,
+        publishedAt: detail.publishedAt,
+        summary: detail.summary,
+        hasImage: Boolean(detail.imageUrl),
+        hasContent: Boolean(detail.contentText),
+        hasAiContent: Boolean(detail.aiContent),
+        isRead: true,
+      });
+    }
+    nav.openArticle(detail, settings.imageMode === 'cover');
+    void api.markRead(detail.id).catch(() => {});
+    void loadArticlePhoto(detail.id, detail.imageUrl);
+    if (detail.aiContentPending) {
+      void runAIAction('site_content', forceForeground);
+    } else if (resumeAutoScroll) {
+      startAutoScroll();
+    }
+  } catch (err) {
+    if (gen !== navGeneration) return;
+    const msg = err instanceof Error ? err.message : String(err);
+    serverMessage = msg;
+    nav.message = msg;
+  } finally {
+    if (gen === navGeneration) {
+      nav.loading = false;
+      syncGlasses(forceForeground);
       syncStatusAndPreview();
     }
   }
@@ -790,6 +871,25 @@ function buildFrame(): GlassesFrame {
       time,
       battery,
       listKey: `ai_menu:${lang}:${listEntries.map((e) => e.label).join('|')}`,
+      listItems: listEntries.map((e) => e.label),
+      visibleLines: settings.visibleLines,
+      showImages: settings.showImages,
+      imageScale: settings.imageScale,
+      photo: [],
+      headerBrightness: settings.headerBrightness,
+      titleBrightness: settings.titleBrightness,
+      bodyBrightness: settings.bodyBrightness,
+    };
+  }
+
+  if (nav.screen === 'end_of_list') {
+    listEntries = nav.buildEndOfListEntries(t(lang, 'endOfListBack'), t(lang, 'endOfListRefresh'));
+    return {
+      mode: 'end_of_list',
+      headerLeft: nav.loading ? busyLabel : t(lang, 'endOfListTitle'),
+      time,
+      battery,
+      listKey: `end_of_list:${lang}:${nav.selectedSite?.id ?? 0}:${nav.loading ? 'loading' : 'ready'}`,
       listItems: listEntries.map((e) => e.label),
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -20,10 +21,31 @@ import (
 )
 
 const (
-	defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 DKST-Even-Web-Gateway/0.1"
-	maxBodyBytes     = 8 * 1024 * 1024 // 8 MB
-	maxImageBytes    = 8 * 1024 * 1024
+	defaultUserAgent   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 DKST-Even-Web-Gateway/0.1"
+	wikimediaUserAgent = "DKSTEvenWebGateway/1.0 (https://github.com/dinkisstyle/DKST-Even-Realities; Even Realities reader)"
+	maxBodyBytes       = 8 * 1024 * 1024 // 8 MB
+	maxImageBytes      = 8 * 1024 * 1024
 )
+
+func userAgentForURL(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err == nil {
+		host := strings.ToLower(u.Hostname())
+		if host == "wikipedia.org" || strings.HasSuffix(host, ".wikipedia.org") ||
+			host == "wikimedia.org" || strings.HasSuffix(host, ".wikimedia.org") ||
+			host == "wiktionary.org" || strings.HasSuffix(host, ".wiktionary.org") ||
+			host == "wikibooks.org" || strings.HasSuffix(host, ".wikibooks.org") ||
+			host == "wikinews.org" || strings.HasSuffix(host, ".wikinews.org") ||
+			host == "wikiquote.org" || strings.HasSuffix(host, ".wikiquote.org") ||
+			host == "wikisource.org" || strings.HasSuffix(host, ".wikisource.org") ||
+			host == "wikiversity.org" || strings.HasSuffix(host, ".wikiversity.org") ||
+			host == "wikivoyage.org" || strings.HasSuffix(host, ".wikivoyage.org") ||
+			host == "wikidata.org" || strings.HasSuffix(host, ".wikidata.org") {
+			return wikimediaUserAgent
+		}
+	}
+	return defaultUserAgent
+}
 
 type FetchResult struct {
 	FinalURL    string
@@ -182,7 +204,7 @@ func (f *Fetcher) fetchStaticRaw(ctx context.Context, rawURL string, accept stri
 	if err != nil {
 		return FetchResult{}, err
 	}
-	req.Header.Set("User-Agent", defaultUserAgent)
+	req.Header.Set("User-Agent", userAgentForURL(rawURL))
 	if accept == "" {
 		accept = "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,application/atom+xml,*/*;q=0.8"
 	}

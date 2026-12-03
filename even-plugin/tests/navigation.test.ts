@@ -263,3 +263,86 @@ test('streaming applyAIResult with preserveOffset keeps user scroll position whi
   assert.equal(nav.lineOffset, 4);
   assert.ok(nav.bodyLines.length > 8);
 });
+
+test('wikipedia_random Option B: site list omits count and goBack from reader returns directly to sites', () => {
+  const nav = new NavigationState();
+  const wikiSite = {
+    id: 7,
+    name: 'Wikipedia (KO)',
+    url: 'https://ko.wikipedia.org',
+    kind: 'wikipedia_random',
+    articleCount: 0,
+    unreadCount: 0,
+    lastFetchedAt: '',
+    lastError: '',
+  };
+  nav.setSites([wikiSite]);
+  const entries = nav.buildSiteListEntries('< Prev', 'Next >', 'Empty');
+  assert.equal(entries[0].label, 'Wikipedia (KO)');
+
+  nav.selectedSite = wikiSite;
+  assert.equal(nav.isWikipediaRandom(), true);
+  nav.openArticle({
+    id: 501,
+    siteId: 7,
+    title: '서울특별시',
+    url: 'https://ko.wikipedia.org/wiki/%EC%84%9C%EC%9A%B8%ED%8A%B9%EB%B3%84%EC%8B%9C',
+    author: 'Wikipedia',
+    publishedAt: '',
+    summary: '대한민국의 수도',
+    contentText: '서울특별시는 대한민국의 수도이다.',
+    imageUrl: '',
+    isRead: true,
+  });
+  assert.equal(nav.screen, 'reader');
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'sites');
+});
+
+test('scrollReader never jumps backwards on downward scroll when visibleLines increases (firstPage image mode trap)', () => {
+  const nav = new NavigationState();
+  nav.openArticle({
+    id: 77,
+    siteId: 1,
+    title: 'Short With Image',
+    url: 'https://example.com/77',
+    author: '',
+    publishedAt: '',
+    summary: '',
+    contentText: 'Line 1\nLine 2\nLine 3\nLine 4\nLine 5',
+    imageUrl: 'https://example.com/img.jpg',
+    isRead: false,
+  });
+  assert.equal(nav.bodyLines.length, 5);
+
+  // Page 1 with inline photo (visibleLines = 2): scrolls from 0 -> 2
+  assert.equal(nav.scrollReader(1, 2, 'page'), true);
+  assert.equal(nav.lineOffset, 2);
+
+  // Page 2 without inline photo (visibleLines = 6): maxStart is 0 (< lineOffset 2)
+  // Must return false to advance to next article instead of looping back to 0!
+  assert.equal(nav.scrollReader(1, 6, 'page'), false);
+  assert.equal(nav.lineOffset, 2);
+});
+
+test('end_of_list screen offers back and refresh options and returns to articles on goBack', () => {
+  const nav = new NavigationState();
+  const site = { id: 1, name: 'News', url: 'https://news.example', kind: 'rss', articleCount: 1, unreadCount: 0, lastFetchedAt: '', lastError: '' };
+  nav.enterSite(site, [
+    { id: 10, siteId: 1, title: 'Only Article', url: 'https://news.example/10', author: '', publishedAt: '', summary: '', hasImage: false, hasContent: true, isRead: true },
+  ]);
+  nav.openArticle({ id: 10, siteId: 1, title: 'Only Article', url: 'https://news.example/10', author: '', publishedAt: '', summary: '', contentText: 'Short body', imageUrl: '', isRead: true });
+
+  assert.equal(nav.openEndOfList(), true);
+  assert.equal(nav.screen, 'end_of_list');
+
+  const entries = nav.buildEndOfListEntries('뒤로 가기', '새로 고침');
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].kind, 'end_back');
+  assert.equal(entries[0].label, '뒤로 가기');
+  assert.equal(entries[1].kind, 'end_refresh');
+  assert.equal(entries[1].label, '새로 고침');
+
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'articles');
+});

@@ -69,9 +69,10 @@ async function copyText(val, label) {
 }
 
 function setEditorMode(mode) {
-  editorMode = mode === 'proxy' ? 'proxy' : 'site';
-  document.querySelectorAll('.tab[data-mode]').forEach((btn) => {
-    btn.hidden = btn.dataset.mode !== editorMode;
+  editorMode = mode === 'proxy' || mode === 'wiki' ? mode : 'site';
+  document.querySelectorAll('.tab[data-modes]').forEach((btn) => {
+    const allowed = (btn.dataset.modes || '').split(',');
+    btn.hidden = !allowed.includes(editorMode);
   });
 }
 
@@ -178,14 +179,14 @@ function renderSites() {
       </div>
     `;
     html += sites.map((s, idx) => `
-      <div class="list-item ${editorMode === 'site' && s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" draggable="true" role="button" tabindex="0">
+      <div class="list-item ${(editorMode === 'site' || editorMode === 'wiki') && s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" draggable="true" role="button" tabindex="0">
         <div class="list-item-row">
           <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
           <div class="list-item-main">
             <div class="title">${escapeHtml(s.name)} ${s.enabled ? '' : '<span class="muted">(off)</span>'}</div>
             <div class="meta">
-              <span>${escapeHtml(s.kind)} · ${s.articleCount} articles</span>
-              <span>${s.renderMode === 'browser' ? 'Chrome' : 'HTTP'}</span>
+              <span>${s.kind === 'wikipedia_random' ? 'Wikipedia Random' : `${escapeHtml(s.kind)} · ${s.articleCount} articles`}</span>
+              <span>${s.kind === 'wikipedia_random' ? escapeHtml(wikiLangFromUrl(s.url).toUpperCase()) : (s.renderMode === 'browser' ? 'Chrome' : 'HTTP')}</span>
             </div>
             ${s.lastError ? `<div class="err">${escapeHtml(s.lastError)}</div>` : ''}
           </div>
@@ -360,16 +361,79 @@ function readSiteForm() {
   };
 }
 
+const WIKI_LANG_NAMES = {
+  ko: '한국어',
+  en: 'English',
+  ja: '日本語',
+  zh: '中文',
+  de: 'Deutsch',
+  fr: 'Français',
+  es: 'Español',
+};
+let wikiNameTouched = false;
+
+function wikiLangFromUrl(rawUrl) {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    const parts = host.split('.');
+    if (parts.length >= 3 && parts[1] === 'wikipedia') return parts[0];
+  } catch (_) {
+    // fallback
+  }
+  return 'ko';
+}
+
+function defaultWikiName(lang) {
+  return `Wikipedia (${WIKI_LANG_NAMES[lang] || lang.toUpperCase()})`;
+}
+
+function fillWikiForm(site) {
+  const lang = site?.url ? wikiLangFromUrl(site.url) : 'ko';
+  wikiNameTouched = Boolean(site?.id);
+  $('wiki-id').value = site?.id || '';
+  $('wiki-sort-order').value = site?.sortOrder || '';
+  $('wiki-lang').value = WIKI_LANG_NAMES[lang] ? lang : 'ko';
+  $('wiki-name').value = site?.name || defaultWikiName(lang);
+  $('wiki-enabled').checked = site ? !!site.enabled : true;
+  $('btn-delete-wiki').hidden = !site?.id;
+  $('wiki-delete-confirm-bar').hidden = true;
+}
+
+function readWikiForm() {
+  const lang = $('wiki-lang').value || 'ko';
+  return {
+    id: Number($('wiki-id').value || 0),
+    sortOrder: Number($('wiki-sort-order').value || 0),
+    name: $('wiki-name').value.trim() || defaultWikiName(lang),
+    url: `https://${lang}.wikipedia.org`,
+    kind: 'wikipedia_random',
+    renderMode: 'static',
+    refreshIntervalMin: 60,
+    maxArticles: 15,
+    listSelector: '',
+    titleSelector: '',
+    contentSelector: '',
+    excludeKeywords: '',
+    titleAiPrompt: $('site-ai-title-prompt').value.trim(),
+    contentAiPrompt: $('site-ai-content-prompt').value.trim(),
+    enabled: $('wiki-enabled').checked,
+  };
+}
+
 async function selectSite(id) {
   selectedSiteId = id;
   selectedProxyId = null;
-  setEditorMode('site');
+  const site = sites.find((s) => s.id === id);
+  const isWiki = site?.kind === 'wikipedia_random';
+  setEditorMode(isWiki ? 'wiki' : 'site');
   if (document.querySelector('.tab.active')?.hidden) {
     setTab('articles');
   }
-  const site = sites.find((s) => s.id === id);
   renderSites();
   fillSiteForm(site);
+  if (isWiki) {
+    fillWikiForm(site);
+  }
   $('selected-site-title').textContent = site ? site.name : 'Select a site';
   $('btn-refresh-site').disabled = !site;
   $('article-preview').innerHTML = '<p class="muted">Select an article to inspect its extracted glasses-ready text.</p>';
@@ -600,6 +664,69 @@ $('btn-pick-site').addEventListener('click', () => {
   fillSiteForm(null);
   setTab('edit');
   $('site-name').focus();
+});
+
+$('btn-pick-wiki').addEventListener('click', () => {
+  $('add-menu-dialog').close();
+  selectedSiteId = null;
+  selectedProxyId = null;
+  setEditorMode('wiki');
+  renderSites();
+  fillSiteForm(null);
+  fillWikiForm(null);
+  setTab('wiki');
+  $('wiki-name').focus();
+});
+
+$('wiki-name').addEventListener('input', () => {
+  wikiNameTouched = true;
+});
+
+$('wiki-lang').addEventListener('change', () => {
+  if (!wikiNameTouched) {
+    $('wiki-name').value = defaultWikiName($('wiki-lang').value);
+  }
+});
+
+$('wiki-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!backend()) return;
+  const data = readWikiForm();
+  try {
+    const isUpdate = !!data.id;
+    const saved = isUpdate ? await backend().UpdateSite(data) : await backend().CreateSite(data);
+    selectedSiteId = saved.id;
+    await reloadAll();
+    setTab('articles');
+    showToast(isUpdate ? `Updated "${saved.name}"` : `Added "${saved.name}"`, 'success');
+  } catch (err) {
+    showToast(String(err), 'error');
+  }
+});
+
+$('btn-delete-wiki').addEventListener('click', () => {
+  const id = Number($('wiki-id').value || 0);
+  if (!id) return;
+  $('wiki-delete-confirm-bar').hidden = false;
+});
+
+$('btn-cancel-delete-wiki').addEventListener('click', () => {
+  $('wiki-delete-confirm-bar').hidden = true;
+});
+
+$('btn-confirm-delete-wiki').addEventListener('click', async () => {
+  const id = Number($('wiki-id').value || 0);
+  if (!id || !backend()) return;
+  try {
+    await backend().DeleteSite(id);
+    $('wiki-delete-confirm-bar').hidden = true;
+    selectedSiteId = null;
+    await reloadAll();
+    setTab('articles');
+    showToast('Wikipedia source deleted', 'info');
+  } catch (err) {
+    showToast(`Delete failed: ${err}`, 'error');
+  }
 });
 
 $('btn-pick-proxy').addEventListener('click', () => {

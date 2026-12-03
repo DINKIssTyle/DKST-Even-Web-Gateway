@@ -169,6 +169,22 @@ func (s *GatewayServer) handleSiteSubroutes(w http.ResponseWriter, r *http.Reque
 			"articles": articles,
 		})
 
+	case "next-random":
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		article, err := s.scraper.FetchNextRandomArticle(r.Context(), siteID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "site not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"article": article})
+
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}

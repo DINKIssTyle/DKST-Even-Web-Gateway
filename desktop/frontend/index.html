@@ -64,10 +64,11 @@
 
     <section class="panel editor-panel">
       <div class="tabs">
-        <button class="tab active" data-tab="articles" data-mode="site">Articles &amp; Preview</button>
-        <button class="tab" data-tab="edit" data-mode="site">Site Settings / Parser</button>
-        <button class="tab" data-tab="site-ai" data-mode="site">AI</button>
-        <button class="tab" data-tab="proxy" data-mode="proxy" hidden>CORS Proxy</button>
+        <button class="tab active" data-tab="articles" data-modes="site,wiki">Articles &amp; Preview</button>
+        <button class="tab" data-tab="edit" data-modes="site">Site Settings / Parser</button>
+        <button class="tab" data-tab="wiki" data-modes="wiki" hidden>Wikipedia Settings</button>
+        <button class="tab" data-tab="site-ai" data-modes="site,wiki">AI</button>
+        <button class="tab" data-tab="proxy" data-modes="proxy" hidden>CORS Proxy</button>
         <button class="tab" data-tab="logs">Server Logs</button>
       </div>
 
@@ -161,6 +162,49 @@
           </div>
         </form>
         <div id="test-result" class="test-result" hidden></div>
+      </div>
+
+      <div id="tab-wiki" class="tab-body">
+        <form id="wiki-form" class="form">
+          <input type="hidden" id="wiki-id" />
+          <input type="hidden" id="wiki-sort-order" />
+          <p class="muted" style="margin:0;font-size:12px;">
+            Fetches clean random Wikipedia articles via the official MediaWiki API (Static HTTP). On glasses and PWA, opening this source jumps straight into a random article, and Next loads another random article. Use the AI tab to translate or summarize automatically.
+          </p>
+          <div class="row">
+            <label>
+              Name
+              <input id="wiki-name" type="text" placeholder="e.g. Wikipedia (English)" required />
+            </label>
+            <label>
+              Wikipedia Language
+              <select id="wiki-lang">
+                <option value="ko">한국어 (ko.wikipedia.org)</option>
+                <option value="en">English (en.wikipedia.org)</option>
+                <option value="ja">日本語 (ja.wikipedia.org)</option>
+                <option value="zh">中文 (zh.wikipedia.org)</option>
+                <option value="de">Deutsch (de.wikipedia.org)</option>
+                <option value="fr">Français (fr.wikipedia.org)</option>
+                <option value="es">Español (es.wikipedia.org)</option>
+              </select>
+            </label>
+          </div>
+          <label class="checkbox">
+            <input id="wiki-enabled" type="checkbox" checked />
+            Enabled (visible to Even glasses &amp; PWA)
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn primary">Save Wikipedia</button>
+            <button type="button" id="btn-delete-wiki" class="btn danger" hidden>Delete</button>
+          </div>
+          <div id="wiki-delete-confirm-bar" class="confirm-bar" hidden>
+            <span>Delete this Wikipedia source and all cached articles?</span>
+            <div class="confirm-actions">
+              <button type="button" id="btn-confirm-delete-wiki" class="btn small danger solid">Confirm Delete</button>
+              <button type="button" id="btn-cancel-delete-wiki" class="btn small">Cancel</button>
+            </div>
+          </div>
+        </form>
       </div>
 
       <div id="tab-site-ai" class="tab-body">
@@ -289,6 +333,10 @@
         <button type="button" id="btn-pick-site" class="picker-card">
           <div class="picker-title">Site</div>
           <div class="picker-desc">RSS feed, news board, or web page to read on glasses &amp; PWA</div>
+        </button>
+        <button type="button" id="btn-pick-wiki" class="picker-card">
+          <div class="picker-title">Wikipedia Random</div>
+          <div class="picker-desc">Endless random Wikipedia articles by language (supports AI translation)</div>
         </button>
         <button type="button" id="btn-pick-proxy" class="picker-card">
           <div class="picker-title">CORS Proxy</div>
