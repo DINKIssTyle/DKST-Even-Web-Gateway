@@ -2,10 +2,11 @@
 
 [한국어](README.md) | [English](README.en.md) | **简体中文** | [日本語](README.ja.md)
 
-<div align="center"><img src="docs/demo.webp" alt="Demo image" width="650"><br><br></div>
+<div align="center"><img src="docs/gateway-overview.webp" alt="Demo image" width="1200"><br><br></div>
 
-<div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
-<div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
+<div align="center"><img src="docs/demo.webp" alt="Demo image" width="1200"><br><br></div>
+
+<div align="center"><img src="docs/Main.png" alt="Demo image" width="1200"><br></div>
 
 在桌面端运行本地网关服务器，添加想浏览的网站（RSS/Atom、新闻/博客/论坛列表、单个网页、**维基百科随机词条**）、智能聚合（**Collection**）以及 **CORS Proxy 代理路由**后，**Even Realities 眼镜插件（EHPK）**与内置 **PWA 网页应用**即可连接服务器，流畅地浏览与阅读内容。接入任意 OpenAI 兼容 AI 接口后，不仅支持按站点自动摘要/翻译，还支持对正在阅读的整篇文章进行实时流式翻译、摘要与自定义提示词处理。
 

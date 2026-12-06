@@ -2,10 +2,12 @@
 
 **한국어** | [English](README.en.md) | [简体中文](README.zh.md) | [日本語](README.ja.md)
 
-<div align="center"><img src="docs/demo.webp" alt="Demo image" width="650"><br><br></div>
 
-<div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
-<div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
+<div align="center"><img src="docs/gateway-overview.webp" alt="Demo image" width="1200"><br><br></div>
+
+<div align="center"><img src="docs/demo.webp" alt="Demo image" width="1200"><br><br></div>
+
+<div align="center"><img src="docs/Main.png" alt="Demo image" width="1200"><br></div>
 
 데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지, **위키백과 랜덤**), 스마트 모아보기(**Collection**), **CORS Proxy 라우트**를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 콘텐츠를 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
 

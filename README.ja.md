@@ -2,10 +2,12 @@
 
 [한국어](README.md) | [English](README.en.md) | [简体中文](README.zh.md) | **日本語**
 
-<div align="center"><img src="docs/demo.webp" alt="Demo image" width="650"><br><br></div>
 
-<div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
-<div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
+<div align="center"><img src="docs/gateway-overview.webp" alt="Demo image" width="1200"><br><br></div>
+
+<div align="center"><img src="docs/demo.webp" alt="Demo image" width="1200"><br><br></div>
+
+<div align="center"><img src="docs/Main.png" alt="Demo image" width="1200"><br></div>
 
 デスクトップでローカルゲートウェイサーバーを起動し、お気に入りの Web ソース（RSS/Atom、ニュース・ブログ・掲示板一覧、単一 Web ページ、**Wikipedia ランダム**）、スマートまとめ（**Collection**）、**CORS Proxy ルート**を登録することで、**Even Realities グラスプラグイン（EHPK）**および内蔵 **PWA Web アプリ**から快適に閲覧できるシステムです。OpenAI 互換 AI エンドポイントを接続すれば、サイト別の自動要約・翻訳はもちろん、閲覧中の記事全文に対するリアルタイムストリーミング翻訳・要約・カスタムプロンプト処理も行えます。
 

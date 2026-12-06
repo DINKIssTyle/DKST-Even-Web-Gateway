@@ -2,10 +2,11 @@
 
 [한국어](README.md) | **English** | [简体中文](README.zh.md) | [日本語](README.ja.md)
 
-<div align="center"><img src="docs/demo.webp" alt="Demo image" width="650"><br><br></div>
+<div align="center"><img src="docs/gateway-overview.webp" alt="Demo image" width="1200"><br><br></div>
 
-<div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
-<div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
+<div align="center"><img src="docs/demo.webp" alt="Demo image" width="1200"><br><br></div>
+
+<div align="center"><img src="docs/Main.png" alt="Demo image" width="1200"><br></div>
 
 Run a local gateway server on your desktop and register your favorite web sources (RSS/Atom feeds, news/blog/forum lists, single web pages, **Wikipedia Random**), smart **Collections**, and **CORS Proxy routes**. Both the **Even Realities glasses plugin (EHPK)** and the built-in **PWA web app** connect to the gateway so you can browse and read cleanly. By connecting any OpenAI-compatible AI endpoint, you can automatically summarize or translate per site, or stream on-demand translations, summaries, and custom prompts for the full article you are reading.
 
