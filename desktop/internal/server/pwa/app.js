@@ -1020,7 +1020,10 @@
     renderReaderShell(state.currentArticle, true);
 
     try {
-      const data = await apiRequest(`/api/articles/${summaryItem.id}`);
+      const colParam = state.currentSite && state.currentSite.kind === "collection"
+        ? `?collection_id=${encodeURIComponent(state.currentSite.id)}`
+        : "";
+      const data = await apiRequest(`/api/articles/${summaryItem.id}${colParam}`);
       if (loadSeq !== state.articleLoadSeq) return;
 
       const full = data.article || summaryItem;
@@ -1246,6 +1249,7 @@
     };
 
     try {
+      const colId = state.currentSite && state.currentSite.kind === "collection" ? state.currentSite.id : 0;
       const res = await fetch(`/api/articles/${article.id}/ai`, {
         method: "POST",
         headers: authHeaders({
@@ -1256,6 +1260,7 @@
           action,
           lang: APP_LANG,
           stream: true,
+          ...(colId ? { collectionId: colId } : {}),
         }),
         signal: controller.signal,
       });

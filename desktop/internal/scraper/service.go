@@ -49,6 +49,7 @@ type Service struct {
 	running          bool
 	inFlight         map[int64]*refreshCall
 	articleInFlight  map[int64]*articleCall
+	aiTitleInFlight  map[int64]chan struct{}
 	lastClientActive atomic.Int64
 	idleReported     atomic.Bool
 	onIdleChanged    func(idle bool)
@@ -61,6 +62,7 @@ func NewService(st *store.Store) *Service {
 		aiClient:        ai.NewClient(),
 		inFlight:        make(map[int64]*refreshCall),
 		articleInFlight: make(map[int64]*articleCall),
+		aiTitleInFlight: make(map[int64]chan struct{}),
 	}
 	svc.fetcher = NewFetcher(
 		func() bool {
@@ -201,6 +203,9 @@ func (s *Service) refreshDueSites() {
 	}
 	now := s.now().UTC()
 	for _, site := range sites {
+		if site.Kind == store.SiteKindCollection {
+			continue
+		}
 		if s.IsIdle() {
 			return
 		}
@@ -398,6 +403,9 @@ func (s *Service) refreshSiteOnce(ctx context.Context, siteID int64) (store.Site
 	if err != nil {
 		return store.Site{}, err
 	}
+	if site.Kind == store.SiteKindCollection {
+		return s.refreshCollectionOnce(ctx, site)
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, _, articles, err := s.ScrapeSite(ctx, site)
 	if err != nil {
@@ -425,6 +433,35 @@ func (s *Service) refreshSiteOnce(ctx context.Context, siteID int64) (store.Site
 	return updated, err
 }
 
+func (s *Service) refreshCollectionOnce(ctx context.Context, site store.Site) (store.Site, error) {
+	cfg := store.NormalizeCollectionConfig(site.CollectionConfig)
+	var errs []string
+	for _, childID := range cfg.SiteIDs {
+		if childID == site.ID {
+			continue
+		}
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err().Error())
+			break
+		}
+		child, err := s.store.GetSite(childID)
+		if err != nil || child.Kind == store.SiteKindCollection {
+			continue
+		}
+		if _, err := s.RefreshSite(ctx, childID); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", child.Name, err))
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	lastErr := strings.Join(errs, "; ")
+	_ = s.store.UpdateSiteFetchStatus(site.ID, now, lastErr)
+	updated, err := s.store.GetSite(site.ID)
+	if err != nil {
+		return site, err
+	}
+	return updated, nil
+}
+
 func (s *Service) prefetchTopArticles(siteID int64, count int) {
 	items, err := s.store.ListArticles(siteID, count, 0)
 	if err != nil {
@@ -446,6 +483,13 @@ func (s *Service) RefreshAllSites(ctx context.Context) RefreshAllResult {
 	if err != nil {
 		return RefreshAllResult{Errors: []string{err.Error()}}
 	}
+	filtered := make([]store.Site, 0, len(sites))
+	for _, st := range sites {
+		if st.Kind != store.SiteKindCollection {
+			filtered = append(filtered, st)
+		}
+	}
+	sites = filtered
 	res := RefreshAllResult{Total: len(sites)}
 	if len(sites) == 0 {
 		return res
@@ -488,6 +532,43 @@ func (s *Service) RefreshAllSites(ctx context.Context) RefreshAllResult {
 
 // TestSite scrapes a draft site config and also fetches the first article's content for preview.
 func (s *Service) TestSite(ctx context.Context, draft store.Site) TestSiteResult {
+	if draft.Kind == store.SiteKindCollection {
+		opts := store.CollectionQueryOptions(draft, 15, 0)
+		summaries, _, err := s.store.ListFilteredArticles(opts)
+		if err != nil {
+			return TestSiteResult{Error: err.Error()}
+		}
+		articles := make([]store.Article, 0, len(summaries))
+		for _, item := range summaries {
+			articles = append(articles, store.Article{
+				ID:          item.ID,
+				SiteID:      item.SiteID,
+				SiteName:    item.SiteName,
+				Title:       item.Title,
+				AITitle:     item.AITitle,
+				URL:         item.URL,
+				Author:      item.Author,
+				PublishedAt: item.PublishedAt,
+				Summary:     item.Summary,
+				IsRead:      item.IsRead,
+				FetchedAt:   item.FetchedAt,
+			})
+		}
+		sample := ""
+		if len(articles) > 0 {
+			if full, err := s.store.GetArticle(articles[0].ID); err == nil {
+				sample = strings.TrimSpace(full.ContentText)
+				if sample == "" {
+					sample = strings.TrimSpace(full.Summary)
+				}
+			}
+		}
+		return TestSiteResult{
+			DetectedKind:  string(store.SiteKindCollection),
+			Articles:      articles,
+			SampleContent: truncateRunes(sample, 1200),
+		}
+	}
 	kind, finalURL, articles, err := s.ScrapeSite(ctx, draft)
 	if err != nil {
 		return TestSiteResult{Error: err.Error()}
@@ -673,18 +754,55 @@ func (s *Service) FetchNextRandomArticle(ctx context.Context, siteID int64) (sto
 	return full, nil
 }
 
+// EnsureArticleContentWithCollection ensures the article body is fetched and annotates
+// AI state using the Collection's prompts when set, falling back to the source site's prompts.
+func (s *Service) EnsureArticleContentWithCollection(ctx context.Context, articleID int64, collectionID int64) (store.Article, error) {
+	article, err := s.EnsureArticleContent(ctx, articleID)
+	if err != nil {
+		return store.Article{}, err
+	}
+	if collectionID > 0 {
+		s.annotateArticleAIStateWithCollection(&article, collectionID)
+	}
+	return article, nil
+}
+
+// resolveEffectivePrompts applies Collection AI prompts first when non-empty,
+// falling back to the article's original site prompts.
+func (s *Service) resolveEffectivePrompts(articleSite store.Site, collectionID int64) (titlePrompt string, contentPrompt string) {
+	titlePrompt = strings.TrimSpace(articleSite.TitleAIPrompt)
+	contentPrompt = strings.TrimSpace(articleSite.ContentAIPrompt)
+	if collectionID <= 0 {
+		return titlePrompt, contentPrompt
+	}
+	colSite, err := s.store.GetSite(collectionID)
+	if err != nil || colSite.Kind != store.SiteKindCollection {
+		return titlePrompt, contentPrompt
+	}
+	if p := strings.TrimSpace(colSite.TitleAIPrompt); p != "" {
+		titlePrompt = p
+	}
+	if p := strings.TrimSpace(colSite.ContentAIPrompt); p != "" {
+		contentPrompt = p
+	}
+	return titlePrompt, contentPrompt
+}
+
 // annotateArticleAIState clears stale AI fields (when a site's prompt changed) and marks
 // AIContentPending=true when the site has a content AI prompt that has not been processed yet.
 func (s *Service) annotateArticleAIState(article *store.Article) {
+	s.annotateArticleAIStateWithCollection(article, 0)
+}
+
+func (s *Service) annotateArticleAIStateWithCollection(article *store.Article, collectionID int64) {
 	site, err := s.store.GetSite(article.SiteID)
 	if err != nil {
 		return
 	}
-	titlePrompt := strings.TrimSpace(site.TitleAIPrompt)
+	titlePrompt, contentPrompt := s.resolveEffectivePrompts(site, collectionID)
 	if titlePrompt != "" && strings.TrimSpace(article.AITitlePrompt) != titlePrompt {
 		article.AITitle = ""
 	}
-	contentPrompt := strings.TrimSpace(site.ContentAIPrompt)
 	if contentPrompt == "" {
 		article.AIContentPending = false
 		return
@@ -693,7 +811,7 @@ func (s *Service) annotateArticleAIState(article *store.Article) {
 		article.AIContentPending = false
 		return
 	}
-	// Stale or missing AI content for the current site prompt
+	// Stale or missing AI content for the current effective prompt
 	article.AIContent = ""
 	hasText := strings.TrimSpace(article.ContentText) != "" || strings.TrimSpace(article.Summary) != ""
 	if !hasText {
@@ -733,34 +851,90 @@ func (s *Service) ProcessSiteAITitlesAsync(siteID int64) {
 }
 
 func (s *Service) processSiteAITitles(siteID int64, prompt string) {
+	_ = s.processSiteAITitlesWithContext(context.Background(), siteID, prompt, 60)
+}
+
+// ProcessSiteAITitlesSync processes all remaining articles for siteID that lack an AI title
+// for the site's configured TitleAIPrompt, blocking until completion or ctx cancellation.
+func (s *Service) ProcessSiteAITitlesSync(ctx context.Context, siteID int64) error {
+	site, err := s.store.GetSite(siteID)
+	if err != nil {
+		return err
+	}
+	prompt := strings.TrimSpace(site.TitleAIPrompt)
+	if prompt == "" {
+		return nil
+	}
+	limit := site.MaxArticles
+	if limit < 60 {
+		limit = 60
+	}
+	return s.processSiteAITitlesWithContext(ctx, siteID, prompt, limit)
+}
+
+func (s *Service) processSiteAITitlesWithContext(ctx context.Context, siteID int64, prompt string, limit int) error {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return
+		return nil
 	}
 	aiCfg, err := s.store.GetAIConfig()
 	if err != nil || !isAIConfigured(aiCfg) {
-		return
+		return nil
 	}
-	articles, err := s.store.ListArticlesNeedingAITitle(siteID, prompt, 30)
+
+	// Coordinate per-site batches so concurrent background/foreground refreshes never duplicate LLM calls.
+	for {
+		s.mu.Lock()
+		if s.aiTitleInFlight == nil {
+			s.aiTitleInFlight = make(map[int64]chan struct{})
+		}
+		if existing, ok := s.aiTitleInFlight[siteID]; ok {
+			s.mu.Unlock()
+			select {
+			case <-existing:
+				// Previous batch finished; loop once to check if any articles still need processing.
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		s.aiTitleInFlight[siteID] = done
+		s.mu.Unlock()
+
+		defer func() {
+			s.mu.Lock()
+			delete(s.aiTitleInFlight, siteID)
+			close(done)
+			s.mu.Unlock()
+		}()
+		break
+	}
+
+	articles, err := s.store.ListArticlesNeedingAITitle(siteID, prompt, limit)
 	if err != nil || len(articles) == 0 {
-		return
+		return err
 	}
 	clientCfg := toAIClientConfig(aiCfg)
 	sysPrompt := "You process article titles for a compact smart glasses display. Follow the user's instruction strictly and return ONLY the single processed title line with no quotes, markdown, or extra commentary."
 	for _, a := range articles {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		userPrompt := fmt.Sprintf("Instruction: %s\n\nTitle:\n%s", prompt, a.Title)
-		out, callErr := s.aiClient.ChatComplete(ctx, clientCfg, sysPrompt, userPrompt)
+		out, callErr := s.aiClient.ChatComplete(reqCtx, clientCfg, sysPrompt, userPrompt)
 		cancel()
 		if callErr != nil {
-			// Stop batch early if the endpoint is unreachable/failing
-			return
+			// Stop batch early if the endpoint is unreachable/failing or context cancelled
+			return callErr
 		}
 		out = strings.TrimSpace(strings.ReplaceAll(out, "\n", " "))
 		if out != "" {
 			_ = s.store.UpdateArticleAITitle(a.ID, out, prompt)
 		}
 	}
+	return nil
 }
 
 func (s *Service) maybeApplySiteContentAI(ctx context.Context, site store.Site, article *store.Article) {
@@ -807,7 +981,12 @@ func languageName(code string) string {
 // RunArticleAI executes an on-demand AI action (site_content, translate, summarize, custom1..3)
 // against the server-cached original article text. Respects ctx cancellation immediately.
 func (s *Service) RunArticleAI(ctx context.Context, articleID int64, action string, targetLang string) (AIActionResult, error) {
-	return s.runArticleAIInternal(ctx, articleID, action, targetLang, false, nil, nil)
+	return s.runArticleAIInternal(ctx, articleID, 0, action, targetLang, false, nil, nil)
+}
+
+// RunArticleAIWithCollection executes an on-demand AI action, preferring the Collection's AI prompt when provided.
+func (s *Service) RunArticleAIWithCollection(ctx context.Context, articleID int64, collectionID int64, action string, targetLang string) (AIActionResult, error) {
+	return s.runArticleAIInternal(ctx, articleID, collectionID, action, targetLang, false, nil, nil)
 }
 
 // RunArticleAIStream streams an on-demand AI action against the server-cached original article text.
@@ -820,12 +999,26 @@ func (s *Service) RunArticleAIStream(
 	onMeta func(title string, label string) error,
 	onDelta func(delta string) error,
 ) (AIActionResult, error) {
-	return s.runArticleAIInternal(ctx, articleID, action, targetLang, true, onMeta, onDelta)
+	return s.runArticleAIInternal(ctx, articleID, 0, action, targetLang, true, onMeta, onDelta)
+}
+
+// RunArticleAIStreamWithCollection streams an on-demand AI action, preferring the Collection's AI prompt when provided.
+func (s *Service) RunArticleAIStreamWithCollection(
+	ctx context.Context,
+	articleID int64,
+	collectionID int64,
+	action string,
+	targetLang string,
+	onMeta func(title string, label string) error,
+	onDelta func(delta string) error,
+) (AIActionResult, error) {
+	return s.runArticleAIInternal(ctx, articleID, collectionID, action, targetLang, true, onMeta, onDelta)
 }
 
 func (s *Service) runArticleAIInternal(
 	ctx context.Context,
 	articleID int64,
+	collectionID int64,
 	action string,
 	targetLang string,
 	stream bool,
@@ -840,7 +1033,7 @@ func (s *Service) runArticleAIInternal(
 		return AIActionResult{}, errors.New("AI endpoint and model are not configured")
 	}
 
-	article, err := s.EnsureArticleContent(ctx, articleID)
+	article, err := s.EnsureArticleContentWithCollection(ctx, articleID, collectionID)
 	if err != nil {
 		return AIActionResult{}, err
 	}
@@ -869,7 +1062,7 @@ func (s *Service) runArticleAIInternal(
 		if siteErr != nil {
 			return AIActionResult{}, siteErr
 		}
-		prompt := strings.TrimSpace(site.ContentAIPrompt)
+		_, prompt := s.resolveEffectivePrompts(site, collectionID)
 		if prompt == "" {
 			return AIActionResult{}, errors.New("site content AI prompt is not configured")
 		}

@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"dkst-even-web-gateway/internal/scraper"
 	"dkst-even-web-gateway/internal/server/pwa"
+	"dkst-even-web-gateway/internal/store"
 )
 
 const GatewayVersion = "0.1.0"
@@ -21,6 +24,7 @@ func (s *GatewayServer) buildMux() http.Handler {
 	mux.HandleFunc("/api/ai/status", s.handleAIStatus)
 	mux.HandleFunc("/api/sites", s.handleSites)
 	mux.HandleFunc("/api/sites/", s.handleSiteSubroutes)
+	mux.HandleFunc("/api/articles", s.handleArticles)
 	mux.HandleFunc("/api/articles/", s.handleArticleSubroutes)
 	mux.HandleFunc("/api/image", s.handleImageProxy)
 	mux.HandleFunc("/api/proxy/", s.handleProxyRoute)
@@ -126,8 +130,8 @@ func (s *GatewayServer) handleSiteSubroutes(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		// Auto-fetch on first access if site has never been fetched
-		if site.LastFetchedAt == "" && site.ArticleCount == 0 {
+		// Auto-fetch on first access if regular site has never been fetched
+		if site.Kind != store.SiteKindCollection && site.LastFetchedAt == "" && site.ArticleCount == 0 {
 			if updated, err := s.scraper.RefreshSite(r.Context(), siteID); err == nil {
 				site = updated
 			} else if reloaded, getErr := s.store.GetSite(siteID); getErr == nil {
@@ -136,6 +140,20 @@ func (s *GatewayServer) handleSiteSubroutes(w http.ResponseWriter, r *http.Reque
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		if site.Kind == store.SiteKindCollection {
+			opts := store.CollectionQueryOptions(site, limit, offset)
+			articles, total, err := s.store.ListFilteredArticles(opts)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"site":     site,
+				"articles": articles,
+				"total":    total,
+			})
+			return
+		}
 		if limit <= 0 {
 			limit = 40
 		}
@@ -159,7 +177,25 @@ func (s *GatewayServer) handleSiteSubroutes(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		articles, err := s.store.ListArticles(siteID, 40, 0)
+		if site.Kind == store.SiteKindCollection {
+			opts := store.CollectionQueryOptions(site, site.MaxArticles, 0)
+			articles, total, err := s.store.ListFilteredArticles(opts)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"site":     site,
+				"articles": articles,
+				"total":    total,
+			})
+			return
+		}
+		waitAI := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("waitAiTitles")))
+		if waitAI == "1" || waitAI == "true" {
+			_ = s.scraper.ProcessSiteAITitlesSync(r.Context(), siteID)
+		}
+		articles, err := s.store.ListArticles(siteID, 60, 0)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -190,10 +226,135 @@ func (s *GatewayServer) handleSiteSubroutes(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+func parseSiteIDsParam(r *http.Request) []int64 {
+	raw := strings.TrimSpace(r.URL.Query().Get("site_ids"))
+	if raw == "" {
+		raw = strings.TrimSpace(r.URL.Query().Get("site_id"))
+	}
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	ids := make([]int64, 0, len(parts))
+	for _, p := range parts {
+		if id, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func parseReadFilterParam(r *http.Request) store.CollectionReadFilter {
+	readParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("read")))
+	switch readParam {
+	case "unread":
+		return store.CollectionReadUnread
+	case "read":
+		return store.CollectionReadRead
+	case "all":
+		return store.CollectionReadAll
+	}
+	unreadParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("unread")))
+	if unreadParam == "true" || unreadParam == "1" {
+		return store.CollectionReadUnread
+	}
+	return store.CollectionReadAll
+}
+
+func parseSinceParam(r *http.Request) string {
+	if since := strings.TrimSpace(r.URL.Query().Get("since")); since != "" {
+		return since
+	}
+	if hours, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("hours"))); err == nil && hours > 0 {
+		return time.Now().UTC().Add(-time.Duration(hours) * time.Hour).Format(time.RFC3339)
+	}
+	return ""
+}
+
+func (s *GatewayServer) handleArticles(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if limit <= 0 {
+		limit = 40
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	matchAll := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("match_all")))
+	opts := store.ArticleQueryOptions{
+		SiteIDs:          parseSiteIDsParam(r),
+		ReadFilter:       parseReadFilterParam(r),
+		IncludeKeywords:  strings.TrimSpace(r.URL.Query().Get("include")),
+		ExcludeKeywords:  strings.TrimSpace(r.URL.Query().Get("exclude")),
+		MatchAllInclude:  matchAll == "true" || matchAll == "1",
+		Query:            strings.TrimSpace(r.URL.Query().Get("q")),
+		Since:            parseSinceParam(r),
+		Limit:            limit,
+		Offset:           offset,
+		EnabledSitesOnly: true,
+	}
+	articles, total, err := s.store.ListFilteredArticles(opts)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"articles": articles,
+		"total":    total,
+	})
+}
+
+func (s *GatewayServer) handleArticleSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		writeError(w, http.StatusBadRequest, "query parameter 'q' is required")
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	opts := store.ArticleQueryOptions{
+		SiteIDs:          parseSiteIDsParam(r),
+		ReadFilter:       parseReadFilterParam(r),
+		Query:            query,
+		Since:            parseSinceParam(r),
+		Limit:            limit,
+		Offset:           offset,
+		EnabledSitesOnly: true,
+	}
+	articles, total, err := s.store.ListFilteredArticles(opts)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"query":    query,
+		"articles": articles,
+		"total":    total,
+	})
+}
+
 func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Request) {
-	// Expected: /api/articles/{id} or /api/articles/{id}/read
+	// Expected: /api/articles/search, /api/articles/{id}, /api/articles/{id}/read, or /api/articles/{id}/ai
 	rest := strings.TrimPrefix(r.URL.Path, "/api/articles/")
 	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 1 && parts[0] == "search" {
+		s.handleArticleSearch(w, r)
+		return
+	}
 	if len(parts) < 1 || len(parts) > 2 {
 		writeError(w, http.StatusNotFound, "not found")
 		return
@@ -209,7 +370,8 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		article, err := s.scraper.EnsureArticleContent(r.Context(), articleID)
+		collectionID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("collection_id")), 10, 64)
+		article, err := s.scraper.EnsureArticleContentWithCollection(r.Context(), articleID, collectionID)
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "article not found")
 			return
@@ -227,11 +389,25 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if err := s.store.MarkArticleRead(articleID, true); err != nil {
+		readVal := true
+		if r.Body != nil {
+			var req struct {
+				Read *bool `json:"read"`
+			}
+			err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req)
+			if err != nil && !errors.Is(err, io.EOF) {
+				writeError(w, http.StatusBadRequest, "invalid request body")
+				return
+			}
+			if req.Read != nil {
+				readVal = *req.Read
+			}
+		}
+		if err := s.store.MarkArticleRead(articleID, readVal); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "read": readVal})
 		return
 	}
 
@@ -241,9 +417,10 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 			return
 		}
 		var req struct {
-			Action string `json:"action"`
-			Lang   string `json:"lang"`
-			Stream bool   `json:"stream"`
+			Action       string `json:"action"`
+			Lang         string `json:"lang"`
+			Stream       bool   `json:"stream"`
+			CollectionID int64  `json:"collectionId"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid request body")
@@ -252,11 +429,11 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 
 		wantStream := req.Stream || strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream")
 		if wantStream {
-			s.handleArticleAIStream(w, r, articleID, req.Action, req.Lang)
+			s.handleArticleAIStream(w, r, articleID, req.CollectionID, req.Action, req.Lang)
 			return
 		}
 
-		result, err := s.scraper.RunArticleAI(r.Context(), articleID, req.Action, req.Lang)
+		result, err := s.scraper.RunArticleAIWithCollection(r.Context(), articleID, req.CollectionID, req.Action, req.Lang)
 		if err != nil {
 			switch {
 			case errors.Is(err, context.Canceled):
@@ -275,7 +452,7 @@ func (s *GatewayServer) handleArticleSubroutes(w http.ResponseWriter, r *http.Re
 	writeError(w, http.StatusNotFound, "not found")
 }
 
-func (s *GatewayServer) handleArticleAIStream(w http.ResponseWriter, r *http.Request, articleID int64, action string, lang string) {
+func (s *GatewayServer) handleArticleAIStream(w http.ResponseWriter, r *http.Request, articleID int64, collectionID int64, action string, lang string) {
 	flusher, _ := w.(http.Flusher)
 	headersSent := false
 
@@ -301,9 +478,10 @@ func (s *GatewayServer) handleArticleAIStream(w http.ResponseWriter, r *http.Req
 		return nil
 	}
 
-	result, err := s.scraper.RunArticleAIStream(
+	result, err := s.scraper.RunArticleAIStreamWithCollection(
 		r.Context(),
 		articleID,
+		collectionID,
 		action,
 		lang,
 		func(title string, label string) error {

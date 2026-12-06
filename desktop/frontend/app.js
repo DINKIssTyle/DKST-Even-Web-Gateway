@@ -69,7 +69,7 @@ async function copyText(val, label) {
 }
 
 function setEditorMode(mode) {
-  editorMode = mode === 'proxy' || mode === 'wiki' ? mode : 'site';
+  editorMode = mode === 'proxy' || mode === 'wiki' || mode === 'collection' ? mode : 'site';
   document.querySelectorAll('.tab[data-modes]').forEach((btn) => {
     const allowed = (btn.dataset.modes || '').split(',');
     btn.hidden = !allowed.includes(editorMode);
@@ -179,14 +179,14 @@ function renderSites() {
       </div>
     `;
     html += sites.map((s, idx) => `
-      <div class="list-item ${(editorMode === 'site' || editorMode === 'wiki') && s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" draggable="true" role="button" tabindex="0">
+      <div class="list-item ${(editorMode === 'site' || editorMode === 'wiki' || editorMode === 'collection') && s.id === selectedSiteId ? 'active' : ''}" data-id="${s.id}" draggable="true" role="button" tabindex="0">
         <div class="list-item-row">
           <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
           <div class="list-item-main">
             <div class="title">${escapeHtml(s.name)} ${s.enabled ? '' : '<span class="muted">(off)</span>'}</div>
             <div class="meta">
-              <span>${s.kind === 'wikipedia_random' ? 'Wikipedia Random' : `${escapeHtml(s.kind)} · ${s.articleCount} articles`}</span>
-              <span>${s.kind === 'wikipedia_random' ? escapeHtml(wikiLangFromUrl(s.url).toUpperCase()) : (s.renderMode === 'browser' ? 'Chrome' : 'HTTP')}</span>
+              <span>${s.kind === 'wikipedia_random' ? 'Wikipedia Random' : s.kind === 'collection' ? `Collection · ${s.articleCount} matched` : `${escapeHtml(s.kind)} · ${s.articleCount} articles`}</span>
+              <span>${s.kind === 'wikipedia_random' ? escapeHtml(wikiLangFromUrl(s.url).toUpperCase()) : s.kind === 'collection' ? `${(s.collectionConfig?.siteIds || []).length} sites` : (s.renderMode === 'browser' ? 'Chrome' : 'HTTP')}</span>
             </div>
             ${s.lastError ? `<div class="err">${escapeHtml(s.lastError)}</div>` : ''}
           </div>
@@ -481,12 +481,81 @@ function readWikiForm() {
   };
 }
 
+function renderCollectionSiteCheckboxes(selectedIds) {
+  const container = $('col-sites-checklist');
+  if (!container) return;
+  const checkedSet = new Set((selectedIds || []).map(Number));
+  const regularSites = sites.filter((s) => s.kind !== 'collection');
+  if (!regularSites.length) {
+    container.innerHTML = '<p class="muted" style="margin:4px 0;font-size:12px;">No regular sites registered yet.</p>';
+    return;
+  }
+  container.innerHTML = regularSites.map((s) => `
+    <label class="collection-site-item">
+      <input type="checkbox" class="col-site-cb" value="${s.id}" ${checkedSet.has(s.id) ? 'checked' : ''} />
+      <span>${escapeHtml(s.name)}</span>
+      <span class="muted">(${s.unreadCount ?? 0} unread)</span>
+    </label>
+  `).join('');
+}
+
+function fillCollectionForm(site) {
+  const cfg = site?.collectionConfig || { siteIds: [], readFilter: 'unread', includeKeywords: '', excludeKeywords: '', matchAllInclude: false, maxAgeHours: 0 };
+  $('col-id').value = site?.id || '';
+  $('col-sort-order').value = site?.sortOrder || '';
+  $('col-name').value = site?.name || 'Unread Collection';
+  $('col-read-filter').value = cfg.readFilter || 'unread';
+  $('col-max-age').value = String(cfg.maxAgeHours || 0);
+  $('col-max').value = site?.maxArticles || 40;
+  $('col-include-keywords').value = cfg.includeKeywords || '';
+  $('col-match-all').value = cfg.matchAllInclude ? 'all' : 'any';
+  $('col-exclude-keywords').value = cfg.excludeKeywords || '';
+  $('col-enabled').checked = site ? !!site.enabled : true;
+  $('btn-delete-collection').hidden = !site?.id;
+  $('col-delete-confirm-bar').hidden = true;
+  const testBox = $('col-test-result');
+  if (testBox) {
+    testBox.hidden = true;
+    testBox.classList.remove('error');
+  }
+  const initialIds = site?.id ? (cfg.siteIds || []) : sites.filter((s) => s.kind !== 'collection' && s.enabled).map((s) => s.id);
+  renderCollectionSiteCheckboxes(initialIds);
+}
+
+function readCollectionForm() {
+  const siteIds = Array.from(document.querySelectorAll('.col-site-cb:checked'))
+    .map((el) => Number(el.value))
+    .filter((id) => id > 0);
+  return {
+    id: Number($('col-id').value || 0),
+    sortOrder: Number($('col-sort-order').value || 0),
+    name: $('col-name').value.trim() || 'Collection',
+    url: '',
+    kind: 'collection',
+    renderMode: 'static',
+    refreshIntervalMin: 15,
+    maxArticles: Number($('col-max').value || 40),
+    titleAiPrompt: $('site-ai-title-prompt').value.trim(),
+    contentAiPrompt: $('site-ai-content-prompt').value.trim(),
+    collectionConfig: {
+      siteIds,
+      readFilter: $('col-read-filter').value || 'unread',
+      includeKeywords: $('col-include-keywords').value.trim(),
+      excludeKeywords: $('col-exclude-keywords').value.trim(),
+      matchAllInclude: $('col-match-all').value === 'all',
+      maxAgeHours: Number($('col-max-age').value || 0),
+    },
+    enabled: $('col-enabled').checked,
+  };
+}
+
 async function selectSite(id) {
   selectedSiteId = id;
   selectedProxyId = null;
   const site = sites.find((s) => s.id === id);
   const isWiki = site?.kind === 'wikipedia_random';
-  setEditorMode(isWiki ? 'wiki' : 'site');
+  const isCollection = site?.kind === 'collection';
+  setEditorMode(isWiki ? 'wiki' : isCollection ? 'collection' : 'site');
   if (document.querySelector('.tab.active')?.hidden) {
     setTab('articles');
   }
@@ -494,6 +563,9 @@ async function selectSite(id) {
   fillSiteForm(site);
   if (isWiki) {
     fillWikiForm(site);
+  }
+  if (isCollection) {
+    fillCollectionForm(site);
   }
   $('selected-site-title').textContent = site ? site.name : 'Select a site';
   $('btn-refresh-site').disabled = !site;
@@ -589,7 +661,7 @@ function renderArticles(articles) {
   list.innerHTML = articles.map((a) => `
     <button type="button" class="list-item" data-aid="${a.id}">
       <div class="title">${a.isRead ? '✓ ' : ''}${a.aiTitle || a.hasAiContent ? '<span class="ai-badge">AI</span>' : ''}${escapeHtml(a.aiTitle || a.title)}</div>
-      <div class="meta"><span>${escapeHtml(a.publishedAt || '')}</span><span>${a.hasImage ? 'IMG' : ''}</span></div>
+      <div class="meta"><span>${a.siteName ? `${escapeHtml(a.siteName)} · ` : ''}${escapeHtml(a.publishedAt || a.fetchedAt || '')}</span><span>${a.hasImage ? 'IMG' : ''}</span></div>
     </button>
   `).join('');
 
@@ -785,6 +857,94 @@ $('btn-confirm-delete-wiki').addEventListener('click', async () => {
     await reloadAll();
     setTab('articles');
     showToast('Wikipedia source deleted', 'info');
+  } catch (err) {
+    showToast(`Delete failed: ${err}`, 'error');
+  }
+});
+
+$('btn-pick-collection').addEventListener('click', () => {
+  $('add-menu-dialog').close();
+  selectedSiteId = null;
+  selectedProxyId = null;
+  setEditorMode('collection');
+  renderSites();
+  fillSiteForm(null);
+  fillCollectionForm(null);
+  setTab('collection');
+  $('col-name').focus();
+});
+
+$('btn-col-select-all').addEventListener('click', () => {
+  document.querySelectorAll('.col-site-cb').forEach((cb) => { cb.checked = true; });
+});
+
+$('btn-col-clear-all').addEventListener('click', () => {
+  document.querySelectorAll('.col-site-cb').forEach((cb) => { cb.checked = false; });
+});
+
+$('btn-test-collection').addEventListener('click', async () => {
+  if (!backend()) return;
+  const draft = readCollectionForm();
+  const box = $('col-test-result');
+  const btn = $('btn-test-collection');
+  btn.disabled = true;
+  box.hidden = false;
+  box.classList.remove('error');
+  box.textContent = 'Checking matching articles...';
+  try {
+    const res = await backend().TestSite(draft);
+    if (res.error) {
+      box.classList.add('error');
+      box.textContent = `Error: ${res.error}`;
+      return;
+    }
+    const list = res.articles || [];
+    const lines = list.map((a, i) => `${i + 1}. [${a.siteName || 'Site'}] ${a.title}`).join('\n');
+    box.textContent = `Matched ${list.length} article(s) (newest by collection time):\n${lines || '(no matches)'}`;
+  } catch (err) {
+    box.classList.add('error');
+    box.textContent = `Error: ${err}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('collection-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!backend()) return;
+  const data = readCollectionForm();
+  try {
+    const isUpdate = !!data.id;
+    const saved = isUpdate ? await backend().UpdateSite(data) : await backend().CreateSite(data);
+    selectedSiteId = saved.id;
+    await reloadAll();
+    setTab('articles');
+    showToast(isUpdate ? `Updated "${saved.name}"` : `Added "${saved.name}"`, 'success');
+  } catch (err) {
+    showToast(String(err), 'error');
+  }
+});
+
+$('btn-delete-collection').addEventListener('click', () => {
+  const id = Number($('col-id').value || 0);
+  if (!id) return;
+  $('col-delete-confirm-bar').hidden = false;
+});
+
+$('btn-cancel-delete-col').addEventListener('click', () => {
+  $('col-delete-confirm-bar').hidden = true;
+});
+
+$('btn-confirm-delete-col').addEventListener('click', async () => {
+  const id = Number($('col-id').value || 0);
+  if (!id || !backend()) return;
+  try {
+    await backend().DeleteSite(id);
+    $('col-delete-confirm-bar').hidden = true;
+    selectedSiteId = null;
+    await reloadAll();
+    setTab('articles');
+    showToast('Collection deleted', 'info');
   } catch (err) {
     showToast(`Delete failed: ${err}`, 'error');
   }

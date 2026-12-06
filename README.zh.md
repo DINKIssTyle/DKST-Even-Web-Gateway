@@ -7,7 +7,7 @@
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-在桌面端运行本地网关服务器，添加想浏览的网站（RSS/Atom、新闻/博客/论坛列表、单个网页、**维基百科随机词条**）以及 **CORS Proxy 代理路由**后，**Even Realities 眼镜插件（EHPK）**与内置 **PWA 网页应用**即可连接服务器，流畅地浏览与阅读内容。接入任意 OpenAI 兼容 AI 接口后，不仅支持按站点自动摘要/翻译，还支持对正在阅读的整篇文章进行实时流式翻译、摘要与自定义提示词处理。
+在桌面端运行本地网关服务器，添加想浏览的网站（RSS/Atom、新闻/博客/论坛列表、单个网页、**维基百科随机词条**）、智能聚合（**Collection**）以及 **CORS Proxy 代理路由**后，**Even Realities 眼镜插件（EHPK）**与内置 **PWA 网页应用**即可连接服务器，流畅地浏览与阅读内容。接入任意 OpenAI 兼容 AI 接口后，不仅支持按站点自动摘要/翻译，还支持对正在阅读的整篇文章进行实时流式翻译、摘要与自定义提示词处理。
 
 ## 项目结构
 
@@ -20,12 +20,16 @@
 
 [下载桌面网关应用](https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases)
 
-- **统一 Sources 侧边栏**：按分组（`SITE`、`CORS PROXY`，仅显示非空分组）管理所有站点与代理路由；通过右上角 **`+`** 菜单一键添加 **Site / Wikipedia Random / CORS Proxy**，并支持按分组 `Refresh All` 批量刷新
+- **统一 Sources 侧边栏**：按分组（`SITE`、`CORS PROXY`，仅显示非空分组）管理所有站点、Collection 与代理路由；通过右上角 **`+`** 菜单一键添加 **Site / Wikipedia Random / Collection / CORS Proxy**，并支持按分组 `Refresh All` 批量刷新
 - **多种网页内容采集**：支持 Auto（RSS → HTML 列表 → 单页）、RSS/Atom 订阅源、HTML 列表、单个网页及 **维基百科随机词条**；可选静态 HTTP（高速）或 Headless Chrome（JS/SPA）渲染模式
 - **维基百科随机词条（`Wikipedia Random`）**：
   - 点击 **`+` → `Wikipedia Random`**，在专用设置面板中只需填写名称并选择语言（`ko`、`en`、`ja`、`zh`、`de`、`fr`、`es`）即可完成添加
   - 通过静态 HTTP 调用官方 MediaWiki Action API（`explaintext=1`、600px 缩略图），去除信息框与维基标记，获取干净正文与缩略图（遵循 Wikimedia User-Agent 规范）
   - 共享现有 **`AI`** 选项卡，可将英文/日文维基百科自动翻译为中文阅读
+- **智能聚合（`Collection`）**：
+  - 点击 **`+` → `Collection`**，以类似智能播放列表的方式将多个站点的文章按条件组合聚合到同一列表（按采集时间倒序排列）
+  - 右侧面板支持修改 **名称**、勾选 **包含站点**（`Select All` / `Clear`）、筛选 **已读状态（`Unread only` / `Read only` / `All`）**、**时间范围**、**包含关键词（OR/AND）与排除关键词** 以及实时预览（`Preview Matches`）
+  - 共享现有 **`AI`** 选项卡：若 Collection 配置了 AI 提示词则优先使用，留空时自动回退到原站点的 AI 提示词
 - **灵活解析与过滤**：支持列表/标题/正文 CSS 选择器（正文支持逗号分隔多选择器）、未填写时自动 Readability 提取、逗号分隔标题排除关键词、拖拽或上下按钮排序、保存前解析测试预览
 - **图片优化**：优先提取正文主图并自动排除站点通用 Logo，提供服务端缩放代理（眼镜端默认 `288×144`，PWA 最高 `1200×1200`）
 - **远程连接与系统集成**：支持局域网（Wi-Fi）与 Cloudflare Quick Tunnel（HTTPS）、可选 API Bearer 令牌认证、`Server Settings` 中的可选 PWA 开关、系统托盘驻留及开机自启
@@ -80,14 +84,16 @@
 |---|---|
 | `GET /` | 内置 PWA 网页应用（开启 `EnablePWA` 时提供，否则返回 `404`） |
 | `GET /api/health` | 查询服务器状态与已注册站点数量 |
-| `GET /api/sites` | 获取已启用站点列表 |
-| `GET /api/sites/:id/articles` | 获取站点文章列表（包含 `aiTitle`、`hasAiContent`） |
-| `POST /api/sites/:id/refresh` | 立即刷新指定站点 |
+| `GET /api/sites` | 获取已启用站点与智能 Collection 列表 |
+| `GET /api/sites/:id/articles` | 获取站点或 Collection 文章列表（包含 `aiTitle`、`hasAiContent`、`siteName`、`fetchedAt`） |
+| `POST /api/sites/:id/refresh` | 立即刷新指定站点（Collection 会批量刷新其包含的源站点） |
 | `POST /api/sites/:id/next-random` | 获取并缓存维基百科随机站点的下一篇随机词条 |
-| `GET /api/articles/:id` | 获取文章完整正文（必要时按需提取，包含 `aiContentPending`） |
-| `POST /api/articles/:id/read` | 标记文章为已读 |
+| `GET /api/articles` | 跨站点统一文章列表（按采集时间倒序，支持 `read=unread\|read\|all`、`site_ids`、`include`、`exclude`、`match_all`、`hours`、`since`、`limit`、`offset`） |
+| `GET /api/articles/search` | 关键词全文检索文章（必填 `q`，可选 `site_ids`、`read`、`hours`、`limit`、`offset`） |
+| `GET /api/articles/:id` | 获取文章完整正文（必要时按需提取，包含 `aiContentPending`；传入 `?collection_id=` 时优先应用 Collection AI 提示词） |
+| `POST /api/articles/:id/read` | 标记文章为已读或未读（默认已读，传 `{"read": false}` 可标为未读） |
 | `GET /api/ai/status` | 查询 AI 可用状态、模型及自定义提示词配置 |
-| `POST /api/articles/:id/ai` | 对缓存全文执行 AI 操作（`site_content`、`translate`、`summarize`、`custom1~3`，支持 JSON 与 SSE 流式） |
+| `POST /api/articles/:id/ai` | 对缓存全文执行 AI 操作（`site_content`、`translate`、`summarize`、`custom1~3`，支持 JSON、SSE 流式及可选 `collectionId`） |
 | `GET /api/image?url=...` | 图片缩放代理（默认 `288×144`，通过 `w`/`h` 最高支持 `1200×1200`） |
 | `ANY /api/proxy/:slug` (`/*`) | 通过已注册 CORS Proxy 路由转发请求（返回 `Access-Control-Allow-Origin: *`，支持缓存、限流与令牌认证） |
 

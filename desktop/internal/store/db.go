@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS articles (
 );
 
 CREATE INDEX IF NOT EXISTS idx_articles_site_id ON articles(site_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_articles_fetched_at ON articles(fetched_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_articles_read_fetched ON articles(is_read, fetched_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS config (
 	key TEXT PRIMARY KEY,
@@ -120,6 +122,7 @@ CREATE TABLE IF NOT EXISTS proxy_routes (
 		{"sites", "title_ai_prompt", "TEXT NOT NULL DEFAULT ''"},
 		{"sites", "content_ai_prompt", "TEXT NOT NULL DEFAULT ''"},
 		{"sites", "user_agent", "TEXT NOT NULL DEFAULT ''"},
+		{"sites", "collection_config", "TEXT NOT NULL DEFAULT ''"},
 		{"articles", "ai_title", "TEXT NOT NULL DEFAULT ''"},
 		{"articles", "ai_content", "TEXT NOT NULL DEFAULT ''"},
 		{"articles", "ai_title_prompt", "TEXT NOT NULL DEFAULT ''"},
@@ -164,9 +167,15 @@ func normalizeSite(site *Site) {
 	site.Name = strings.TrimSpace(site.Name)
 	site.URL = strings.TrimSpace(site.URL)
 	switch site.Kind {
-	case SiteKindAuto, SiteKindRSS, SiteKindHTMLList, SiteKindSinglePage, SiteKindWikipediaRandom:
+	case SiteKindAuto, SiteKindRSS, SiteKindHTMLList, SiteKindSinglePage, SiteKindWikipediaRandom, SiteKindCollection:
 	default:
 		site.Kind = SiteKindAuto
+	}
+	if site.Kind == SiteKindCollection {
+		site.URL = ""
+		site.CollectionConfig = NormalizeCollectionConfig(site.CollectionConfig)
+	} else {
+		site.CollectionConfig = nil
 	}
 	switch site.RenderMode {
 	case RenderModeStatic, RenderModeBrowser:
@@ -205,13 +214,75 @@ func validateSiteURL(raw string) error {
 	return nil
 }
 
+func NormalizeCollectionConfig(cfg *CollectionConfig) *CollectionConfig {
+	out := DefaultCollectionConfig()
+	if cfg == nil {
+		return out
+	}
+	seen := make(map[int64]struct{}, len(cfg.SiteIDs))
+	ids := make([]int64, 0, len(cfg.SiteIDs))
+	for _, id := range cfg.SiteIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	out.SiteIDs = ids
+	switch CollectionReadFilter(strings.ToLower(strings.TrimSpace(string(cfg.ReadFilter)))) {
+	case CollectionReadUnread, CollectionReadRead, CollectionReadAll:
+		out.ReadFilter = CollectionReadFilter(strings.ToLower(strings.TrimSpace(string(cfg.ReadFilter))))
+	default:
+		out.ReadFilter = CollectionReadUnread
+	}
+	out.IncludeKeywords = strings.TrimSpace(cfg.IncludeKeywords)
+	out.ExcludeKeywords = strings.TrimSpace(cfg.ExcludeKeywords)
+	out.MatchAllInclude = cfg.MatchAllInclude
+	if cfg.MaxAgeHours > 0 {
+		if cfg.MaxAgeHours > 24*365 {
+			out.MaxAgeHours = 24 * 365
+		} else {
+			out.MaxAgeHours = cfg.MaxAgeHours
+		}
+	}
+	return out
+}
+
+func marshalCollectionConfig(cfg *CollectionConfig) string {
+	if cfg == nil {
+		return ""
+	}
+	b, err := json.Marshal(NormalizeCollectionConfig(cfg))
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func unmarshalCollectionConfig(raw string) *CollectionConfig {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return DefaultCollectionConfig()
+	}
+	var cfg CollectionConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return DefaultCollectionConfig()
+	}
+	return NormalizeCollectionConfig(&cfg)
+}
+
 func (s *Store) CreateSite(site Site) (Site, error) {
 	normalizeSite(&site)
 	if site.Name == "" {
 		return Site{}, errors.New("site name is required")
 	}
-	if err := validateSiteURL(site.URL); err != nil {
-		return Site{}, err
+	if site.Kind != SiteKindCollection {
+		if err := validateSiteURL(site.URL); err != nil {
+			return Site{}, err
+		}
 	}
 	now := nowISO()
 	if site.SortOrder <= 0 {
@@ -227,12 +298,16 @@ func (s *Store) CreateSite(site Site) (Site, error) {
 	if site.Enabled {
 		enabled = 1
 	}
+	collectionJSON := ""
+	if site.Kind == SiteKindCollection {
+		collectionJSON = marshalCollectionConfig(site.CollectionConfig)
+	}
 	res, err := s.db.Exec(`
-		INSERT INTO sites (name, url, kind, render_mode, user_agent, list_selector, title_selector, content_selector, exclude_keywords, title_ai_prompt, content_ai_prompt, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
+		INSERT INTO sites (name, url, kind, render_mode, user_agent, list_selector, title_selector, content_selector, exclude_keywords, title_ai_prompt, content_ai_prompt, collection_config, refresh_interval_min, max_articles, enabled, sort_order, last_fetched_at, last_error, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`,
 		site.Name, site.URL, string(site.Kind), string(site.RenderMode), site.UserAgent,
 		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
-		site.TitleAIPrompt, site.ContentAIPrompt,
+		site.TitleAIPrompt, site.ContentAIPrompt, collectionJSON,
 		site.RefreshIntervalMin, site.MaxArticles, enabled, site.SortOrder, now, now,
 	)
 	if err != nil {
@@ -253,31 +328,37 @@ func (s *Store) UpdateSite(site Site) (Site, error) {
 	if site.Name == "" {
 		return Site{}, errors.New("site name is required")
 	}
-	if err := validateSiteURL(site.URL); err != nil {
-		return Site{}, err
+	if site.Kind != SiteKindCollection {
+		if err := validateSiteURL(site.URL); err != nil {
+			return Site{}, err
+		}
 	}
 	enabled := 0
 	if site.Enabled {
 		enabled = 1
 	}
+	collectionJSON := ""
+	if site.Kind == SiteKindCollection {
+		collectionJSON = marshalCollectionConfig(site.CollectionConfig)
+	}
 	_, err := s.db.Exec(`
 		UPDATE sites
 		SET name=?, url=?, kind=?, render_mode=?, user_agent=?, list_selector=?, title_selector=?, content_selector=?, exclude_keywords=?,
-		    title_ai_prompt=?, content_ai_prompt=?,
+		    title_ai_prompt=?, content_ai_prompt=?, collection_config=?,
 		    refresh_interval_min=?, max_articles=?, enabled=?,
 		    sort_order = CASE WHEN ? > 0 THEN ? ELSE sort_order END,
 		    updated_at=?
 		WHERE id=?`,
 		site.Name, site.URL, string(site.Kind), string(site.RenderMode), site.UserAgent,
 		site.ListSelector, site.TitleSelector, site.ContentSelector, site.ExcludeKeywords,
-		site.TitleAIPrompt, site.ContentAIPrompt,
+		site.TitleAIPrompt, site.ContentAIPrompt, collectionJSON,
 		site.RefreshIntervalMin, site.MaxArticles, enabled,
 		site.SortOrder, site.SortOrder, nowISO(), site.ID,
 	)
 	if err != nil {
 		return Site{}, err
 	}
-	if site.ExcludeKeywords != "" {
+	if site.Kind != SiteKindCollection && site.ExcludeKeywords != "" {
 		_ = s.DeleteArticlesMatchingKeywords(site.ID, site.ExcludeKeywords)
 	}
 	return s.GetSite(site.ID)
@@ -451,7 +532,7 @@ func (s *Store) UpdateSiteFetchStatus(id int64, fetchedAt string, lastError stri
 func (s *Store) GetSite(id int64) (Site, error) {
 	row := s.db.QueryRow(`
 		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.user_agent, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
-		       s.title_ai_prompt, s.content_ai_prompt,
+		       s.title_ai_prompt, s.content_ai_prompt, s.collection_config,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
 		       COUNT(a.id) AS article_count,
@@ -460,13 +541,18 @@ func (s *Store) GetSite(id int64) (Site, error) {
 		LEFT JOIN articles a ON a.site_id = s.id
 		WHERE s.id = ?
 		GROUP BY s.id`, id)
-	return scanSite(row)
+	site, err := scanSite(row)
+	if err != nil {
+		return Site{}, err
+	}
+	s.populateCollectionCounts(&site)
+	return site, nil
 }
 
 func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 	query := `
 		SELECT s.id, s.name, s.url, s.kind, s.render_mode, s.user_agent, s.list_selector, s.title_selector, s.content_selector, s.exclude_keywords,
-		       s.title_ai_prompt, s.content_ai_prompt,
+		       s.title_ai_prompt, s.content_ai_prompt, s.collection_config,
 		       s.refresh_interval_min, s.max_articles, s.enabled, s.sort_order, s.last_fetched_at, s.last_error,
 		       s.created_at, s.updated_at,
 		       COUNT(a.id) AS article_count,
@@ -492,7 +578,13 @@ func (s *Store) ListSites(enabledOnly bool) ([]Site, error) {
 		}
 		sites = append(sites, site)
 	}
-	return sites, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range sites {
+		s.populateCollectionCounts(&sites[i])
+	}
+	return sites, nil
 }
 
 type rowScanner interface {
@@ -501,12 +593,12 @@ type rowScanner interface {
 
 func scanSite(row rowScanner) (Site, error) {
 	var site Site
-	var kind, renderMode string
+	var kind, renderMode, collectionJSON string
 	var enabled int
 	err := row.Scan(
 		&site.ID, &site.Name, &site.URL, &kind, &renderMode, &site.UserAgent,
 		&site.ListSelector, &site.TitleSelector, &site.ContentSelector, &site.ExcludeKeywords,
-		&site.TitleAIPrompt, &site.ContentAIPrompt,
+		&site.TitleAIPrompt, &site.ContentAIPrompt, &collectionJSON,
 		&site.RefreshIntervalMin, &site.MaxArticles, &enabled, &site.SortOrder,
 		&site.LastFetchedAt, &site.LastError, &site.CreatedAt, &site.UpdatedAt,
 		&site.ArticleCount, &site.UnreadCount,
@@ -517,7 +609,50 @@ func scanSite(row rowScanner) (Site, error) {
 	site.Kind = SiteKind(kind)
 	site.RenderMode = RenderMode(renderMode)
 	site.Enabled = enabled != 0
+	if site.Kind == SiteKindCollection {
+		site.CollectionConfig = unmarshalCollectionConfig(collectionJSON)
+	}
 	return site, nil
+}
+
+func (s *Store) populateCollectionCounts(site *Site) {
+	if site == nil || site.Kind != SiteKindCollection {
+		return
+	}
+	opts := CollectionQueryOptions(*site, 0, 0)
+	total, unread, err := s.countFilteredArticles(opts)
+	if err != nil {
+		return
+	}
+	site.ArticleCount = total
+	site.UnreadCount = unread
+}
+
+// CollectionQueryOptions builds ArticleQueryOptions from a Collection site definition.
+func CollectionQueryOptions(site Site, limit int, offset int) ArticleQueryOptions {
+	cfg := NormalizeCollectionConfig(site.CollectionConfig)
+	if limit <= 0 {
+		limit = site.MaxArticles
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	since := ""
+	if cfg.MaxAgeHours > 0 {
+		since = time.Now().UTC().Add(-time.Duration(cfg.MaxAgeHours) * time.Hour).Format(time.RFC3339)
+	}
+	return ArticleQueryOptions{
+		SiteIDs:                 cfg.SiteIDs,
+		ReadFilter:              cfg.ReadFilter,
+		IncludeKeywords:         cfg.IncludeKeywords,
+		ExcludeKeywords:         cfg.ExcludeKeywords,
+		MatchAllInclude:         cfg.MatchAllInclude,
+		Since:                   since,
+		Limit:                   limit,
+		Offset:                  offset,
+		CollectionTitlePrompt:   site.TitleAIPrompt,
+		CollectionContentPrompt: site.ContentAIPrompt,
+	}
 }
 
 func (s *Store) UpsertArticles(siteID int64, articles []Article, maxKeep int) error {
@@ -591,9 +726,9 @@ func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSumm
 		offset = 0
 	}
 	rows, err := s.db.Query(`
-		SELECT a.id, a.site_id, a.title,
+		SELECT a.id, a.site_id, s.name, a.title,
 		       CASE WHEN a.ai_title != '' AND (s.title_ai_prompt = '' OR a.ai_title_prompt = s.title_ai_prompt) THEN a.ai_title ELSE '' END,
-		       a.url, a.author, a.published_at, a.summary,
+		       a.url, a.author, a.published_at, a.fetched_at, a.summary,
 		       CASE WHEN a.image_url != '' THEN 1 ELSE 0 END,
 		       CASE WHEN a.content_text != '' THEN 1 ELSE 0 END,
 		       CASE WHEN a.ai_content != '' AND (s.content_ai_prompt = '' OR a.ai_content_prompt = s.content_ai_prompt) THEN 1 ELSE 0 END,
@@ -612,7 +747,7 @@ func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSumm
 	for rows.Next() {
 		var item ArticleSummary
 		var hasImage, hasContent, hasAIContent, isRead int
-		if err := rows.Scan(&item.ID, &item.SiteID, &item.Title, &item.AITitle, &item.URL, &item.Author, &item.PublishedAt, &item.Summary, &hasImage, &hasContent, &hasAIContent, &isRead); err != nil {
+		if err := rows.Scan(&item.ID, &item.SiteID, &item.SiteName, &item.Title, &item.AITitle, &item.URL, &item.Author, &item.PublishedAt, &item.FetchedAt, &item.Summary, &hasImage, &hasContent, &hasAIContent, &isRead); err != nil {
 			return nil, err
 		}
 		item.HasImage = hasImage != 0
@@ -622,6 +757,162 @@ func (s *Store) ListArticles(siteID int64, limit int, offset int) ([]ArticleSumm
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func buildArticleFilterWhere(opts ArticleQueryOptions) (string, []any) {
+	conds := []string{`s.kind != 'collection'`}
+	args := make([]any, 0, 8)
+
+	if opts.EnabledSitesOnly {
+		conds = append(conds, `s.enabled = 1`)
+	}
+	if len(opts.SiteIDs) > 0 {
+		placeholders := make([]string, 0, len(opts.SiteIDs))
+		for _, id := range opts.SiteIDs {
+			placeholders = append(placeholders, "?")
+			args = append(args, id)
+		}
+		conds = append(conds, fmt.Sprintf(`a.site_id IN (%s)`, strings.Join(placeholders, ",")))
+	}
+	switch opts.ReadFilter {
+	case CollectionReadUnread:
+		conds = append(conds, `a.is_read = 0`)
+	case CollectionReadRead:
+		conds = append(conds, `a.is_read = 1`)
+	}
+	if since := strings.TrimSpace(opts.Since); since != "" {
+		conds = append(conds, `a.fetched_at >= ?`)
+		args = append(args, since)
+	}
+
+	articleMatchClause := `(LOWER(a.title) LIKE ? OR LOWER(a.ai_title) LIKE ? OR LOWER(a.summary) LIKE ? OR LOWER(a.content_text) LIKE ? OR LOWER(a.ai_content) LIKE ?)`
+	addKeywordArgs := func(kw string) {
+		pat := "%" + strings.ToLower(kw) + "%"
+		args = append(args, pat, pat, pat, pat, pat)
+	}
+
+	if includeKWs := ParseExcludeKeywords(opts.IncludeKeywords); len(includeKWs) > 0 {
+		parts := make([]string, 0, len(includeKWs))
+		for _, kw := range includeKWs {
+			parts = append(parts, articleMatchClause)
+			addKeywordArgs(kw)
+		}
+		joiner := " OR "
+		if opts.MatchAllInclude {
+			joiner = " AND "
+		}
+		conds = append(conds, "("+strings.Join(parts, joiner)+")")
+	}
+
+	if excludeKWs := ParseExcludeKeywords(opts.ExcludeKeywords); len(excludeKWs) > 0 {
+		for _, kw := range excludeKWs {
+			conds = append(conds, "NOT "+articleMatchClause)
+			addKeywordArgs(kw)
+		}
+	}
+
+	if q := strings.TrimSpace(opts.Query); q != "" {
+		for _, tok := range strings.Fields(q) {
+			conds = append(conds, articleMatchClause)
+			addKeywordArgs(tok)
+		}
+	}
+
+	return "WHERE " + strings.Join(conds, " AND "), args
+}
+
+func (s *Store) countFilteredArticles(opts ArticleQueryOptions) (int, int, error) {
+	// If a Collection has zero selected sites, return 0 matches instead of matching all sites.
+	if opts.SiteIDs != nil && len(opts.SiteIDs) == 0 && opts.Query == "" && !opts.EnabledSitesOnly {
+		return 0, 0, nil
+	}
+	whereSQL, args := buildArticleFilterWhere(opts)
+	var total, unread int
+	err := s.db.QueryRow(`
+		SELECT COUNT(a.id),
+		       COALESCE(SUM(CASE WHEN a.is_read = 0 THEN 1 ELSE 0 END), 0)
+		FROM articles a
+		JOIN sites s ON s.id = a.site_id
+		`+whereSQL, args...).Scan(&total, &unread)
+	return total, unread, err
+}
+
+// ListFilteredArticles queries articles across sites using Smart Playlist / search criteria,
+// ordered newest-first by collection time (fetched_at DESC, id DESC).
+func (s *Store) ListFilteredArticles(opts ArticleQueryOptions) ([]ArticleSummary, int, error) {
+	// For a Collection with explicitly empty SiteIDs (not nil), return empty list.
+	if opts.SiteIDs != nil && len(opts.SiteIDs) == 0 && opts.Query == "" && !opts.EnabledSitesOnly {
+		return []ArticleSummary{}, 0, nil
+	}
+	limit := opts.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	offset := opts.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	total, _, err := s.countFilteredArticles(opts)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	whereSQL, whereArgs := buildArticleFilterWhere(opts)
+	colTitlePrompt := strings.TrimSpace(opts.CollectionTitlePrompt)
+	colContentPrompt := strings.TrimSpace(opts.CollectionContentPrompt)
+
+	queryArgs := make([]any, 0, len(whereArgs)+6)
+	queryArgs = append(queryArgs, colTitlePrompt, colTitlePrompt, colContentPrompt, colContentPrompt)
+	queryArgs = append(queryArgs, whereArgs...)
+	queryArgs = append(queryArgs, limit, offset)
+
+	rows, err := s.db.Query(`
+		SELECT a.id, a.site_id, s.name, a.title,
+		       CASE
+		         WHEN a.ai_title != '' AND (
+		           CASE WHEN ? != '' THEN a.ai_title_prompt = ?
+		                ELSE (s.title_ai_prompt = '' OR a.ai_title_prompt = s.title_ai_prompt)
+		           END
+		         ) THEN a.ai_title
+		         ELSE ''
+		       END,
+		       a.url, a.author, a.published_at, a.fetched_at, a.summary,
+		       CASE WHEN a.image_url != '' THEN 1 ELSE 0 END,
+		       CASE WHEN a.content_text != '' THEN 1 ELSE 0 END,
+		       CASE
+		         WHEN a.ai_content != '' AND (
+		           CASE WHEN ? != '' THEN a.ai_content_prompt = ?
+		                ELSE (s.content_ai_prompt = '' OR a.ai_content_prompt = s.content_ai_prompt)
+		           END
+		         ) THEN 1
+		         ELSE 0
+		       END,
+		       a.is_read
+		FROM articles a
+		JOIN sites s ON s.id = a.site_id
+		`+whereSQL+`
+		ORDER BY a.fetched_at DESC, a.id DESC
+		LIMIT ? OFFSET ?`, queryArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	items := make([]ArticleSummary, 0)
+	for rows.Next() {
+		var item ArticleSummary
+		var hasImage, hasContent, hasAIContent, isRead int
+		if err := rows.Scan(&item.ID, &item.SiteID, &item.SiteName, &item.Title, &item.AITitle, &item.URL, &item.Author, &item.PublishedAt, &item.FetchedAt, &item.Summary, &hasImage, &hasContent, &hasAIContent, &isRead); err != nil {
+			return nil, 0, err
+		}
+		item.HasImage = hasImage != 0
+		item.HasContent = hasContent != 0
+		item.HasAIContent = hasAIContent != 0
+		item.IsRead = isRead != 0
+		items = append(items, item)
+	}
+	return items, total, rows.Err()
 }
 
 func (s *Store) GetArticle(id int64) (Article, error) {

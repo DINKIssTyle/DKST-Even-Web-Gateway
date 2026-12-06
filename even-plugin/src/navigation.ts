@@ -1,24 +1,34 @@
 import type { AICustomPromptInfo, GatewayArticleDetail, GatewayArticleSummary, GatewaySite } from './api.ts';
-import { truncateListItem, visibleText, wrapLines } from './display-lines.ts';
+import { visibleText, wrapLines } from './display-lines.ts';
 
 export type ScreenMode = 'sites' | 'articles' | 'reader' | 'ai_menu' | 'end_of_list';
 
-export const PAGE_SIZE = 16;
+export const VIRTUAL_LIST_ROWS = 7;
 
 export interface ListEntry {
-  kind: 'item' | 'prev' | 'next' | 'help' | 'ai_action' | 'end_back' | 'end_refresh';
+  kind: 'item' | 'help' | 'ai_action' | 'end_back' | 'end_refresh';
   label: string;
   itemIndex?: number;
   action?: string;
 }
 
+export interface VisibleListWindow {
+  items: string[];
+  selectedRow: number;
+  index: number;
+  scrollTop: number;
+  total: number;
+}
+
 export interface NavigationSnapshot {
   screen: ScreenMode;
   sites: GatewaySite[];
-  sitePage: number;
+  siteIndex: number;
+  siteScrollTop: number;
   selectedSite?: GatewaySite;
   articles: GatewayArticleSummary[];
-  articleOffset: number;
+  articleIndex: number;
+  articleScrollTop: number;
   currentArticle?: GatewayArticleDetail;
   bodyLines: string[];
   lineOffset: number;
@@ -27,13 +37,53 @@ export interface NavigationSnapshot {
   message: string;
 }
 
+export function ensureVisible(
+  index: number,
+  _scrollTop: number,
+  total: number,
+  rows = VIRTUAL_LIST_ROWS,
+): { index: number; scrollTop: number } {
+  if (total <= 0) return { index: 0, scrollTop: 0 };
+  const clampedIndex = Math.max(0, Math.min(total - 1, index));
+  const maxTop = Math.max(0, total - rows);
+  const half = Math.floor(rows / 2);
+  const centeredTop = Math.max(0, Math.min(maxTop, clampedIndex - half));
+  return { index: clampedIndex, scrollTop: centeredTop };
+}
+
+export function sliceVisibleList(
+  entries: ListEntry[],
+  index: number,
+  scrollTop: number,
+  rows = VIRTUAL_LIST_ROWS,
+): VisibleListWindow {
+  const total = entries.length;
+  if (total === 0) {
+    return { items: [], selectedRow: 0, index: 0, scrollTop: 0, total: 0 };
+  }
+  const pos = ensureVisible(index, scrollTop, total, rows);
+  const items = entries.slice(pos.scrollTop, pos.scrollTop + rows).map((e) => e.label);
+  return {
+    items,
+    selectedRow: pos.index - pos.scrollTop,
+    index: pos.index,
+    scrollTop: pos.scrollTop,
+    total,
+  };
+}
+
 export class NavigationState {
   screen: ScreenMode = 'sites';
   sites: GatewaySite[] = [];
-  sitePage = 0;
+  siteIndex = 0;
+  siteScrollTop = 0;
   selectedSite?: GatewaySite;
   articles: GatewayArticleSummary[] = [];
-  articleOffset = 0;
+  articleIndex = 0;
+  articleScrollTop = 0;
+  aiMenuIndex = 0;
+  aiMenuScrollTop = 0;
+  endOfListIndex = 0;
   currentArticle?: GatewayArticleDetail;
   originalArticle?: GatewayArticleDetail;
   aiViewActive = false;
@@ -50,14 +100,25 @@ export class NavigationState {
   setSites(sites: GatewaySite[]) {
     this.sites = sites;
     this.message = '';
-    const maxPage = Math.max(0, Math.ceil(sites.length / PAGE_SIZE) - 1);
-    if (this.sitePage > maxPage) this.sitePage = maxPage;
+    // Account for optional Help entry appended at bottom (+1)
+    const maxLen = Math.max(1, sites.length + 1);
+    const pos = ensureVisible(this.siteIndex, this.siteScrollTop, maxLen);
+    this.siteIndex = pos.index;
+    this.siteScrollTop = pos.scrollTop;
   }
 
   enterSite(site: GatewaySite, articles: GatewayArticleSummary[]) {
+    const sameSite = this.selectedSite?.id === site.id && this.screen === 'articles';
     this.selectedSite = site;
     this.articles = articles;
-    this.articleOffset = 0;
+    if (sameSite) {
+      const pos = ensureVisible(this.articleIndex, this.articleScrollTop, Math.max(1, articles.length));
+      this.articleIndex = pos.index;
+      this.articleScrollTop = pos.scrollTop;
+    } else {
+      this.articleIndex = 0;
+      this.articleScrollTop = 0;
+    }
     this.autoScrolling = false;
     this.message = '';
     this.screen = 'articles';
@@ -83,6 +144,8 @@ export class NavigationState {
   openAIMenu(): boolean {
     if (this.screen !== 'reader' || this.helpMode || !this.currentArticle) return false;
     this.autoScrolling = false;
+    this.aiMenuIndex = 0;
+    this.aiMenuScrollTop = 0;
     this.message = '';
     this.screen = 'ai_menu';
     return true;
@@ -94,12 +157,13 @@ export class NavigationState {
     this.aiViewActive = false;
     this.aiViewLabel = '';
     this.originalArticle = undefined;
+    this.endOfListIndex = 0;
     this.message = '';
     this.screen = 'end_of_list';
     return true;
   }
 
-  applyAIResult(label: string, title: string, contentText: string, preserveOffset = false) {
+  applyAIResult(label: string, title: string, contentText: string, preserveOffset = false, preserveCover = false) {
     if (!this.currentArticle) return;
     const wasAIView = this.aiViewActive;
     if (!this.originalArticle) {
@@ -107,7 +171,9 @@ export class NavigationState {
     }
     this.aiViewActive = true;
     this.aiViewLabel = label || 'AI';
-    this.showingCover = false;
+    if (!preserveCover) {
+      this.showingCover = false;
+    }
     this.currentArticle = {
       ...this.currentArticle,
       title: title || this.currentArticle.title,
@@ -171,8 +237,51 @@ export class NavigationState {
     return this.selectedSite?.kind === 'wikipedia_random';
   }
 
+  scrollList(delta: -1 | 1, totalItems: number, rows = VIRTUAL_LIST_ROWS): boolean {
+    if (totalItems <= 0) return false;
+    if (this.screen === 'sites') {
+      const wrapped = (this.siteIndex + delta + totalItems) % totalItems;
+      const next = ensureVisible(wrapped, this.siteScrollTop, totalItems, rows);
+      const changed = next.index !== this.siteIndex || next.scrollTop !== this.siteScrollTop;
+      this.siteIndex = next.index;
+      this.siteScrollTop = next.scrollTop;
+      return changed;
+    }
+    if (this.screen === 'articles') {
+      const next = ensureVisible(this.articleIndex + delta, this.articleScrollTop, totalItems, rows);
+      const changed = next.index !== this.articleIndex || next.scrollTop !== this.articleScrollTop;
+      this.articleIndex = next.index;
+      this.articleScrollTop = next.scrollTop;
+      return changed;
+    }
+    if (this.screen === 'ai_menu') {
+      const next = ensureVisible(this.aiMenuIndex + delta, this.aiMenuScrollTop, totalItems, rows);
+      const changed = next.index !== this.aiMenuIndex || next.scrollTop !== this.aiMenuScrollTop;
+      this.aiMenuIndex = next.index;
+      this.aiMenuScrollTop = next.scrollTop;
+      return changed;
+    }
+    if (this.screen === 'end_of_list') {
+      const next = Math.max(0, Math.min(totalItems - 1, this.endOfListIndex + delta));
+      const changed = next !== this.endOfListIndex;
+      this.endOfListIndex = next;
+      return changed;
+    }
+    return false;
+  }
+
+  activeListIndex(totalItems: number): number {
+    if (totalItems <= 0) return -1;
+    let idx = 0;
+    if (this.screen === 'sites') idx = this.siteIndex;
+    else if (this.screen === 'articles') idx = this.articleIndex;
+    else if (this.screen === 'ai_menu') idx = this.aiMenuIndex;
+    else if (this.screen === 'end_of_list') idx = this.endOfListIndex;
+    return Math.max(0, Math.min(totalItems - 1, idx));
+  }
+
   /** Returns true if navigated back, false if already at root (caller may exit glasses app). */
-  goBack(): boolean {
+  goBack(rows = VIRTUAL_LIST_ROWS): boolean {
     this.autoScrolling = false;
     this.message = '';
     if (this.screen === 'ai_menu') {
@@ -183,7 +292,9 @@ export class NavigationState {
       if (this.currentArticle) {
         const idx = this.articles.findIndex((a) => a.id === this.currentArticle?.id);
         if (idx >= 0) {
-          this.articleOffset = idx;
+          const pos = ensureVisible(idx, this.articleScrollTop, this.articles.length, rows);
+          this.articleIndex = pos.index;
+          this.articleScrollTop = pos.scrollTop;
         }
       }
       this.screen = 'articles';
@@ -205,7 +316,9 @@ export class NavigationState {
       if (this.currentArticle) {
         const idx = this.articles.findIndex((a) => a.id === this.currentArticle?.id);
         if (idx >= 0) {
-          this.articleOffset = idx;
+          const pos = ensureVisible(idx, this.articleScrollTop, this.articles.length, rows);
+          this.articleIndex = pos.index;
+          this.articleScrollTop = pos.scrollTop;
         }
       }
       this.screen = 'articles';
@@ -216,18 +329,6 @@ export class NavigationState {
       return true;
     }
     return false;
-  }
-
-  prevArticlePage() {
-    this.articleOffset = Math.max(0, this.articleOffset - PAGE_SIZE);
-  }
-
-  nextArticlePage() {
-    if (this.articles.length === 0) return;
-    const next = this.articleOffset + PAGE_SIZE;
-    if (next < this.articles.length) {
-      this.articleOffset = next;
-    }
   }
 
   scrollReader(delta: number, visibleLines: number, stepMode: 'page' | 'line', hasCoverPage = false): boolean {
@@ -268,7 +369,6 @@ export class NavigationState {
       this.lineOffset += 1;
       return true;
     }
-    // Reached end of article; stop auto-scroll cleanly
     this.autoScrolling = false;
     return false;
   }
@@ -298,32 +398,34 @@ export class NavigationState {
     return this.articles[nextIdx];
   }
 
-  buildSiteListEntries(prevLabel: string, nextLabel: string, emptyLabel: string, helpLabel?: string): ListEntry[] {
-    const entries = paginateEntries(
-      this.sites.map((s) => (s.kind === 'wikipedia_random' ? s.name : `${s.name} (${s.articleCount})`)),
-      this.sitePage,
-      prevLabel,
-      nextLabel,
-      emptyLabel,
-    );
+  buildSiteEntries(emptyLabel: string, helpLabel?: string): ListEntry[] {
+    const entries: ListEntry[] =
+      this.sites.length === 0
+        ? [{ kind: 'item', label: emptyLabel, itemIndex: -1 }]
+        : this.sites.map((s, i) => ({
+            kind: 'item',
+            label: s.kind === 'wikipedia_random' ? s.name : `${s.name} (${s.articleCount})`,
+            itemIndex: i,
+          }));
     if (helpLabel) {
-      entries.push({ kind: 'help', label: truncateListItem(helpLabel) });
+      entries.push({ kind: 'help', label: helpLabel });
     }
     return entries;
   }
 
-  buildArticleListEntries(prevLabel: string, nextLabel: string, emptyLabel: string): ListEntry[] {
-    return paginateFromOffset(
-      this.articles.map((a) => {
-        const readPrefix = a.isRead ? '* ' : '';
-        const aiPrefix = a.aiTitle?.trim() || a.hasAiContent ? '[AI] ' : '';
-        return `${readPrefix}${aiPrefix}${a.aiTitle?.trim() || a.title}`;
-      }),
-      this.articleOffset,
-      prevLabel,
-      nextLabel,
-      emptyLabel,
-    );
+  buildArticleEntries(emptyLabel: string): ListEntry[] {
+    if (this.articles.length === 0) {
+      return [{ kind: 'item', label: emptyLabel, itemIndex: -1 }];
+    }
+    return this.articles.map((a, i) => {
+      const readPrefix = a.isRead ? '* ' : '';
+      const aiPrefix = a.aiTitle?.trim() || a.hasAiContent ? '[AI] ' : '';
+      return {
+        kind: 'item',
+        label: `${readPrefix}${aiPrefix}${a.aiTitle?.trim() || a.title}`,
+        itemIndex: i,
+      };
+    });
   }
 
   buildAIMenuEntries(
@@ -333,8 +435,8 @@ export class NavigationState {
     customFallbackPrefix: string,
   ): ListEntry[] {
     const entries: ListEntry[] = [
-      { kind: 'ai_action', action: 'translate', label: truncateListItem(translateLabel) },
-      { kind: 'ai_action', action: 'summarize', label: truncateListItem(summarizeLabel) },
+      { kind: 'ai_action', action: 'translate', label: translateLabel },
+      { kind: 'ai_action', action: 'summarize', label: summarizeLabel },
     ];
     for (const cp of customPrompts) {
       if (!cp.enabled) continue;
@@ -342,7 +444,7 @@ export class NavigationState {
       entries.push({
         kind: 'ai_action',
         action: `custom${cp.index}`,
-        label: truncateListItem(name),
+        label: name,
       });
     }
     return entries;
@@ -350,8 +452,8 @@ export class NavigationState {
 
   buildEndOfListEntries(backLabel: string, refreshLabel: string): ListEntry[] {
     return [
-      { kind: 'end_back', label: truncateListItem(backLabel) },
-      { kind: 'end_refresh', label: truncateListItem(refreshLabel) },
+      { kind: 'end_back', label: backLabel },
+      { kind: 'end_refresh', label: refreshLabel },
     ];
   }
 
@@ -359,10 +461,12 @@ export class NavigationState {
     return {
       screen: this.screen,
       sites: this.sites,
-      sitePage: this.sitePage,
+      siteIndex: this.siteIndex,
+      siteScrollTop: this.siteScrollTop,
       selectedSite: this.selectedSite,
       articles: this.articles,
-      articleOffset: this.articleOffset,
+      articleIndex: this.articleIndex,
+      articleScrollTop: this.articleScrollTop,
       currentArticle: this.currentArticle,
       bodyLines: this.bodyLines,
       lineOffset: this.lineOffset,
@@ -371,54 +475,4 @@ export class NavigationState {
       message: this.message,
     };
   }
-}
-
-export function paginateFromOffset(
-  labels: string[],
-  offset: number,
-  prevLabel: string,
-  nextLabel: string,
-  emptyLabel: string,
-): ListEntry[] {
-  if (labels.length === 0) {
-    return [{ kind: 'item', label: truncateListItem(emptyLabel), itemIndex: -1 }];
-  }
-  const start = Math.max(0, Math.min(offset, labels.length - 1));
-  const end = Math.min(labels.length, start + PAGE_SIZE);
-  const entries: ListEntry[] = [];
-  for (let i = start; i < end; i++) {
-    entries.push({ kind: 'item', label: truncateListItem(labels[i]), itemIndex: i });
-  }
-  if (end < labels.length) {
-    entries.push({ kind: 'next', label: truncateListItem(nextLabel) });
-  }
-  if (start > 0) {
-    entries.push({ kind: 'prev', label: truncateListItem(prevLabel) });
-  }
-  return entries;
-}
-
-export function paginateEntries(
-  labels: string[],
-  page: number,
-  prevLabel: string,
-  nextLabel: string,
-  emptyLabel: string,
-): ListEntry[] {
-  if (labels.length === 0) {
-    return [{ kind: 'item', label: truncateListItem(emptyLabel), itemIndex: -1 }];
-  }
-  const start = page * PAGE_SIZE;
-  const end = Math.min(labels.length, start + PAGE_SIZE);
-  const entries: ListEntry[] = [];
-  if (page > 0) {
-    entries.push({ kind: 'prev', label: truncateListItem(prevLabel) });
-  }
-  for (let i = start; i < end; i++) {
-    entries.push({ kind: 'item', label: truncateListItem(labels[i]), itemIndex: i });
-  }
-  if (end < labels.length) {
-    entries.push({ kind: 'next', label: truncateListItem(nextLabel) });
-  }
-  return entries;
 }

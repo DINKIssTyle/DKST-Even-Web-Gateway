@@ -219,11 +219,13 @@ export namespace store {
 	export class ArticleSummary {
 	    id: number;
 	    siteId: number;
+	    siteName?: string;
 	    title: string;
 	    aiTitle?: string;
 	    url: string;
 	    author: string;
 	    publishedAt: string;
+	    fetchedAt?: string;
 	    summary: string;
 	    hasImage: boolean;
 	    hasContent: boolean;
@@ -238,16 +240,40 @@ export namespace store {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.siteId = source["siteId"];
+	        this.siteName = source["siteName"];
 	        this.title = source["title"];
 	        this.aiTitle = source["aiTitle"];
 	        this.url = source["url"];
 	        this.author = source["author"];
 	        this.publishedAt = source["publishedAt"];
+	        this.fetchedAt = source["fetchedAt"];
 	        this.summary = source["summary"];
 	        this.hasImage = source["hasImage"];
 	        this.hasContent = source["hasContent"];
 	        this.hasAiContent = source["hasAiContent"];
 	        this.isRead = source["isRead"];
+	    }
+	}
+	export class CollectionConfig {
+	    siteIds: number[];
+	    readFilter: string;
+	    includeKeywords?: string;
+	    excludeKeywords?: string;
+	    matchAllInclude?: boolean;
+	    maxAgeHours?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CollectionConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.siteIds = source["siteIds"];
+	        this.readFilter = source["readFilter"];
+	        this.includeKeywords = source["includeKeywords"];
+	        this.excludeKeywords = source["excludeKeywords"];
+	        this.matchAllInclude = source["matchAllInclude"];
+	        this.maxAgeHours = source["maxAgeHours"];
 	    }
 	}
 	export class ProxyRoute {
@@ -323,6 +349,7 @@ export namespace store {
 	    excludeKeywords: string;
 	    titleAiPrompt: string;
 	    contentAiPrompt: string;
+	    collectionConfig?: CollectionConfig;
 	    refreshIntervalMin: number;
 	    maxArticles: number;
 	    enabled: boolean;
@@ -352,6 +379,7 @@ export namespace store {
 	        this.excludeKeywords = source["excludeKeywords"];
 	        this.titleAiPrompt = source["titleAiPrompt"];
 	        this.contentAiPrompt = source["contentAiPrompt"];
+	        this.collectionConfig = this.convertValues(source["collectionConfig"], CollectionConfig);
 	        this.refreshIntervalMin = source["refreshIntervalMin"];
 	        this.maxArticles = source["maxArticles"];
 	        this.enabled = source["enabled"];
@@ -363,6 +391,24 @@ export namespace store {
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 }

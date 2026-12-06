@@ -884,3 +884,52 @@ func TestWikipediaRandomNextEndpoint(t *testing.T) {
 		t.Fatalf("unexpected imageUrl: %q", payload.Article.ImageURL)
 	}
 }
+
+func TestRefreshSiteWaitAITitles(t *testing.T) {
+	mockSite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Tech Feed</title>
+<item><title>Original English Headline</title><link>https://example.com/p1</link><description>Body</description></item>
+</channel></rss>`))
+	}))
+	defer mockSite.Close()
+
+	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"번역된 헤드라인"}}]}`))
+	}))
+	defer mockAI.Close()
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer st.Close()
+	_, _ = st.SaveServerConfig(store.ServerConfig{Host: "127.0.0.1", Port: 4174, AllowPrivateNetwork: true})
+	_, _ = st.SaveAIConfig(store.AIConfig{Endpoint: mockAI.URL, Model: "test-model"})
+
+	site, err := st.CreateSite(store.Site{
+		Name:          "Tech Feed",
+		URL:           mockSite.URL,
+		Kind:          store.SiteKindRSS,
+		TitleAIPrompt: "Translate title to Korean",
+		Enabled:       true,
+	})
+	if err != nil {
+		t.Fatalf("create site: %v", err)
+	}
+
+	sc := scraper.NewService(st)
+	gw := NewGatewayServer(st, sc, nil)
+	handler := gw.Handler()
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/sites/"+strconv.FormatInt(site.ID, 10)+"/refresh?waitAiTitles=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"aiTitle":"번역된 헤드라인"`) {
+		t.Fatalf("expected aiTitle to be completed synchronously before response, got %s", rec.Body.String())
+	}
+}

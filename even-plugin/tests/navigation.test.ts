@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NavigationState, PAGE_SIZE, paginateEntries } from '../src/navigation.ts';
+import { NavigationState, VIRTUAL_LIST_ROWS, ensureVisible, sliceVisibleList } from '../src/navigation.ts';
 
 test('3-level navigation flow: sites -> articles -> reader -> back -> exit', () => {
   const nav = new NavigationState();
@@ -39,15 +39,22 @@ test('3-level navigation flow: sites -> articles -> reader -> back -> exit', () 
   assert.equal(nav.goBack(), false);
 });
 
-test('pagination inserts prev/next controls when exceeding PAGE_SIZE', () => {
-  const labels = Array.from({ length: PAGE_SIZE + 5 }, (_, i) => `Item ${i + 1}`);
-  const p0 = paginateEntries(labels, 0, '< Prev', 'Next >', 'Empty');
-  assert.equal(p0.length, PAGE_SIZE + 1);
-  assert.equal(p0[p0.length - 1].kind, 'next');
+test('virtual list sliding window keeps cursor centered without removing items above', () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({ kind: 'item' as const, label: `Item ${i + 1}`, itemIndex: i }));
+  const w0 = sliceVisibleList(entries, 0, 0, VIRTUAL_LIST_ROWS);
+  assert.equal(w0.items.length, VIRTUAL_LIST_ROWS);
+  assert.equal(w0.selectedRow, 0);
+  assert.equal(w0.scrollTop, 0);
 
-  const p1 = paginateEntries(labels, 1, '< Prev', 'Next >', 'Empty');
-  assert.equal(p1[0].kind, 'prev');
-  assert.equal(p1.length, 6);
+  // Moving to item index 6 (Item 7) centers cursor at row 3 with 3 items above (Items 4..6) and 3 below (Items 8..10)
+  const pos = ensureVisible(6, 0, entries.length, VIRTUAL_LIST_ROWS);
+  assert.equal(pos.index, 6);
+  assert.equal(pos.scrollTop, 3);
+  const w6 = sliceVisibleList(entries, pos.index, pos.scrollTop, VIRTUAL_LIST_ROWS);
+  assert.equal(w6.items[0], 'Item 4');
+  assert.equal(w6.items[3], 'Item 7');
+  assert.equal(w6.items[6], 'Item 10');
+  assert.equal(w6.selectedRow, 3);
 });
 
 test('adjacentArticle resolves previous and next articles within site list', () => {
@@ -69,15 +76,33 @@ test('adjacentArticle resolves previous and next articles within site list', () 
   assert.equal(nav.adjacentArticle(1), undefined);
 });
 
-test('goBack from reader restores article list starting at the last-read article', () => {
+test('goBack preserves exact cursor and scroll window in both articles and sites without removing items above', () => {
   const nav = new NavigationState();
-  const site = { id: 1, name: 'News', url: 'https://news.example', kind: 'rss', articleCount: 5, unreadCount: 5, lastFetchedAt: '', lastError: '' };
-  nav.setSites([site]);
+  const sites = Array.from({ length: 10 }, (_, i) => ({
+    id: i + 1,
+    name: `Site ${i + 1}`,
+    url: `https://site${i + 1}.example`,
+    kind: 'rss',
+    articleCount: 12,
+    unreadCount: 12,
+    lastFetchedAt: '',
+    lastError: '',
+  }));
+  nav.setSites(sites);
+
+  // Scroll down to Site 8 (index 7, total 11 with Help -> maxTop=4, centeredTop=4)
+  for (let i = 0; i < 7; i++) {
+    assert.equal(nav.scrollList(1, sites.length + 1), true);
+  }
+  assert.equal(nav.siteIndex, 7);
+  assert.equal(nav.siteScrollTop, 4);
+
+  // Enter Site 8 with 12 articles
   nav.enterSite(
-    site,
-    Array.from({ length: 5 }, (_, i) => ({
+    sites[7],
+    Array.from({ length: 12 }, (_, i) => ({
       id: 100 + i,
-      siteId: 1,
+      siteId: 8,
       title: `Article ${i + 1}`,
       url: `https://a/${i}`,
       author: '',
@@ -89,26 +114,42 @@ test('goBack from reader restores article list starting at the last-read article
     })),
   );
 
-  // Open 4th article (index 3) and go back
-  nav.openArticle({ id: 103, siteId: 1, title: 'Article 4', url: 'https://a/3', author: '', publishedAt: '', summary: '', contentText: 'Body 4', imageUrl: '', isRead: false });
+  // Scroll down to Article 8 (index 7) -> centered at scrollTop=4 (Articles 5..11, cursor on Article 8 at row 3)
+  for (let i = 0; i < 7; i++) {
+    assert.equal(nav.scrollList(1, 12), true);
+  }
+  assert.equal(nav.articleIndex, 7);
+  assert.equal(nav.articleScrollTop, 4);
+
+  // Open Article 8, advance in reader to Article 9 (id 108, index 8), then goBack
+  nav.openArticle({ id: 108, siteId: 8, title: 'Article 9', url: 'https://a/8', author: '', publishedAt: '', summary: '', contentText: 'Body 9', imageUrl: '', isRead: false });
   assert.equal(nav.goBack(), true);
   assert.equal(nav.screen, 'articles');
-  assert.equal(nav.articleOffset, 3);
+  assert.equal(nav.articleIndex, 8);
+  assert.equal(nav.articleScrollTop, 5);
 
-  const entries = nav.buildArticleListEntries('< Prev', 'Next >', 'Empty');
-  assert.equal(entries[0].itemIndex, 3);
-  assert.equal(entries[0].label, 'Article 4');
-  assert.equal(entries[1].itemIndex, 4);
-  assert.equal(entries[entries.length - 1].kind, 'prev');
+  // Items above Article 9 are STILL intact in buildArticleEntries!
+  const entries = nav.buildArticleEntries('Empty');
+  assert.equal(entries.length, 12);
+  assert.equal(entries[0].label, 'Article 1');
+  const win = sliceVisibleList(entries, nav.articleIndex, nav.articleScrollTop);
+  assert.equal(win.items[0], 'Article 6');
+  assert.equal(win.items[win.selectedRow], 'Article 9');
 
-  // Selecting prev jumps back to offset 0
-  nav.prevArticlePage();
-  assert.equal(nav.articleOffset, 0);
+  // Scroll UP to Article 8 works directly without any "< Prev" item
+  assert.equal(nav.scrollList(-1, entries.length), true);
+  assert.equal(nav.articleIndex, 7);
+
+  // Go back to sites -> Site 8 position & scroll window are still preserved!
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'sites');
+  assert.equal(nav.siteIndex, 7);
+  assert.equal(nav.siteScrollTop, 4);
 });
 
 test('help menu entry appears at bottom of sites list and double-tap returns to sites', () => {
   const nav = new NavigationState();
-  const entries = nav.buildSiteListEntries('< Prev', 'Next >', 'No sites', '[? Help]');
+  const entries = nav.buildSiteEntries('No sites', '[? Help]');
   assert.equal(entries[entries.length - 1].kind, 'help');
   assert.equal(entries[entries.length - 1].label, '[? Help]');
 
@@ -229,7 +270,7 @@ test('article list prefixes [AI] when aiTitle or hasAiContent is present', () =>
     { id: 2, siteId: 1, title: 'Raw Two', aiTitle: '번역된 제목', url: 'https://a/2', author: '', publishedAt: '', summary: '', hasImage: false, hasContent: true, isRead: false },
     { id: 3, siteId: 1, title: 'Raw Three', url: 'https://a/3', author: '', publishedAt: '', summary: '', hasImage: false, hasContent: true, hasAiContent: true, isRead: true },
   ]);
-  const entries = nav.buildArticleListEntries('< Prev', 'Next >', 'Empty');
+  const entries = nav.buildArticleEntries('Empty');
   assert.equal(entries[0].label, 'Raw Title');
   assert.equal(entries[1].label, '[AI] 번역된 제목');
   assert.equal(entries[2].label, '* [AI] Raw Three');
@@ -259,9 +300,40 @@ test('streaming applyAIResult with preserveOffset keeps user scroll position whi
 
   // Subsequent streamed chunk preserves offset 4
   const chunk2 = chunk1 + 'More translated text arriving later. '.repeat(20);
-  nav.applyAIResult('AI', 'Long Article', chunk2, true);
+  nav.applyAIResult('AI', 'Long Article', chunk2, true, true);
   assert.equal(nav.lineOffset, 4);
   assert.ok(nav.bodyLines.length > 8);
+});
+
+test('site_content AI streaming preserves cover image instead of dismissing it', () => {
+  const nav = new NavigationState();
+  nav.openArticle(
+    {
+      id: 88,
+      siteId: 1,
+      title: 'Photo News',
+      url: 'https://example.com/88',
+      author: '',
+      publishedAt: '',
+      summary: '',
+      contentText: 'Original English article text.',
+      imageUrl: 'https://example.com/hero.jpg',
+      isRead: false,
+    },
+    true,
+  );
+  assert.equal(nav.showingCover, true);
+
+  // Automatic site_content AI streaming must keep showingCover=true and imageUrl intact
+  nav.applyAIResult('AI', '사진 뉴스', '번역된 본문입니다.', false, true);
+  assert.equal(nav.showingCover, true);
+  assert.equal(nav.currentArticle?.imageUrl, 'https://example.com/hero.jpg');
+  assert.equal(nav.aiViewActive, true);
+
+  // Scrolling down from cover reveals the AI-translated body
+  assert.equal(nav.scrollReader(1, 6, 'page', true), true);
+  assert.equal(nav.showingCover, false);
+  assert.equal(nav.readerBodyText(6), '번역된 본문입니다.');
 });
 
 test('wikipedia_random Option B: site list omits count and goBack from reader returns directly to sites', () => {
@@ -277,7 +349,7 @@ test('wikipedia_random Option B: site list omits count and goBack from reader re
     lastError: '',
   };
   nav.setSites([wikiSite]);
-  const entries = nav.buildSiteListEntries('< Prev', 'Next >', 'Empty');
+  const entries = nav.buildSiteEntries('Empty');
   assert.equal(entries[0].label, 'Wikipedia (KO)');
 
   nav.selectedSite = wikiSite;
@@ -345,4 +417,29 @@ test('end_of_list screen offers back and refresh options and returns to articles
 
   assert.equal(nav.goBack(), true);
   assert.equal(nav.screen, 'articles');
+});
+
+test('sites list wraps around from first item to last item on scroll up and back to first on scroll down', () => {
+  const nav = new NavigationState();
+  const sites = Array.from({ length: 8 }, (_, i) => ({
+    id: i + 1,
+    name: `Site ${i + 1}`,
+    url: `https://site${i + 1}.example`,
+    kind: 'rss',
+    articleCount: 1,
+    unreadCount: 1,
+    lastFetchedAt: '',
+    lastError: '',
+  }));
+  nav.setSites(sites);
+  const total = nav.buildSiteEntries('Empty', '[? Help]').length; // 9 (8 sites + Help)
+  assert.equal(nav.siteIndex, 0);
+
+  // Scroll up at top -> wraps to last item (index 8)
+  assert.equal(nav.scrollList(-1, total), true);
+  assert.equal(nav.siteIndex, total - 1);
+
+  // Scroll down at bottom -> wraps back to first item (index 0)
+  assert.equal(nav.scrollList(1, total), true);
+  assert.equal(nav.siteIndex, 0);
 });

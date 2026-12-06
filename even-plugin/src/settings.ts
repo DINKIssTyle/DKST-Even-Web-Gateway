@@ -2,13 +2,14 @@ import { clampBrightness, clampImageScale, type Brightness, type ImageScale } fr
 
 export type Language = 'ko' | 'en' | 'ja' | 'zh';
 export type ScrollUnit = 'page' | 'line';
-export type TapAction = 'autoScroll' | 'nextPage';
+export type TapAction = 'autoScroll' | 'nextPage' | 'nextArticle';
 export type ImageDisplayMode = 'cover' | 'firstPage' | 'always' | 'off';
 
 export interface Settings {
   serverUrl: string;
   apiToken: string;
   language: Language;
+  listLines: number;
   visibleLines: number;
   scrollUnit: ScrollUnit;
   tapAction: TapAction;
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS: Settings = {
   serverUrl: 'http://127.0.0.1:4174',
   apiToken: '',
   language: 'ko',
+  listLines: 7,
   visibleLines: 8,
   scrollUnit: 'page',
   tapAction: 'autoScroll',
@@ -57,16 +59,20 @@ function normalizeImageMode(raw: Partial<Settings>): ImageDisplayMode {
 export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Settings {
   const s = raw ?? {};
   const lang: Language = s.language === 'en' || s.language === 'ja' || s.language === 'zh' ? s.language : 'ko';
+  const listLines = Math.max(3, Math.min(9, Math.round(Number(s.listLines ?? DEFAULT_SETTINGS.listLines)) || 7));
   const visibleLines = Math.max(1, Math.min(8, Math.round(Number(s.visibleLines ?? DEFAULT_SETTINGS.visibleLines)) || 8));
   const autoScrollSeconds = Math.max(1, Math.min(15, Math.round(Number(s.autoScrollSeconds ?? DEFAULT_SETTINGS.autoScrollSeconds)) || 4));
   const imageMode = normalizeImageMode(s);
+  const tapAction: TapAction =
+    s.tapAction === 'nextPage' || s.tapAction === 'nextArticle' ? s.tapAction : 'autoScroll';
   return {
     serverUrl: typeof s.serverUrl === 'string' ? normalizeServerUrl(s.serverUrl) : DEFAULT_SETTINGS.serverUrl,
     apiToken: typeof s.apiToken === 'string' ? s.apiToken.trim() : '',
     language: lang,
+    listLines,
     visibleLines,
     scrollUnit: s.scrollUnit === 'line' ? 'line' : 'page',
-    tapAction: s.tapAction === 'nextPage' ? 'nextPage' : 'autoScroll',
+    tapAction,
     autoScrollSeconds,
     imageMode,
     showImages: imageMode !== 'off',

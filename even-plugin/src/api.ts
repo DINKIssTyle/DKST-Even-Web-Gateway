@@ -156,8 +156,14 @@ export class GatewayClient {
     return this.requestJson(`/api/sites/${siteId}/articles?limit=${limit}&offset=${offset}`, 'GET', signal, 15000);
   }
 
-  async refreshSite(siteId: number, signal?: AbortSignal): Promise<{ site: GatewaySite; articles: GatewayArticleSummary[] }> {
-    return this.requestJson(`/api/sites/${siteId}/refresh`, 'POST', signal, 25000);
+  async refreshSite(
+    siteId: number,
+    signal?: AbortSignal,
+    waitAiTitles = false,
+  ): Promise<{ site: GatewaySite; articles: GatewayArticleSummary[] }> {
+    const query = waitAiTitles ? '?waitAiTitles=1' : '';
+    const timeoutMs = waitAiTitles ? 90000 : 25000;
+    return this.requestJson(`/api/sites/${siteId}/refresh${query}`, 'POST', signal, timeoutMs);
   }
 
   async nextRandomArticle(siteId: number, signal?: AbortSignal): Promise<GatewayArticleDetail> {
@@ -165,8 +171,9 @@ export class GatewayClient {
     return data.article;
   }
 
-  async getArticle(articleId: number, signal?: AbortSignal): Promise<GatewayArticleDetail> {
-    const data = await this.requestJson<{ article: GatewayArticleDetail }>(`/api/articles/${articleId}`, 'GET', signal, 15000);
+  async getArticle(articleId: number, signal?: AbortSignal, collectionId?: number): Promise<GatewayArticleDetail> {
+    const q = collectionId && collectionId > 0 ? `?collection_id=${collectionId}` : '';
+    const data = await this.requestJson<{ article: GatewayArticleDetail }>(`/api/articles/${articleId}${q}`, 'GET', signal, 15000);
     return data.article;
   }
 
@@ -200,6 +207,7 @@ export class GatewayClient {
     callbacks: AIStreamCallbacks,
     signal?: AbortSignal,
     idleTimeoutMs = 45000,
+    collectionId?: number,
   ): Promise<AIArticleResult> {
     const controller = new AbortController();
     let timedOut = false;
@@ -227,7 +235,12 @@ export class GatewayClient {
       const res = await fetch(`${this.baseUrl()}/api/articles/${articleId}/ai`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ action, lang, stream: true }),
+        body: JSON.stringify({
+          action,
+          lang,
+          stream: true,
+          ...(collectionId && collectionId > 0 ? { collectionId } : {}),
+        }),
         signal: controller.signal,
       });
 

@@ -319,30 +319,51 @@ test('3-level navigation, manual scroll, auto-scroll toggle, omitted enum 0 clic
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
-        return calls
-          .filter((c) => c.method === 'createStartUpPageContainer' || c.method === 'rebuildPageContainer')
-          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('GeekNews (2)')));
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { content?: string; textObject?: Array<{ content?: string }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            (c.method === 'textContainerUpgrade' && c.data?.content?.includes('▶ GeekNews (2)')) ||
+            ((c.method === 'createStartUpPageContainer' || c.method === 'rebuildPageContainer') &&
+              c.data?.textObject?.some((t) => t.content?.includes('▶ GeekNews (2)'))),
+        );
       }),
     )
     .toBe(true);
   await maybeScreenshot(page, 'even-plugin-mobile-sites.png');
 
-  // 1. Select site 0 via List_ItemEvent with omitted enum 0 (CLICK_EVENT) and omitted index 0
-  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list' });
+  // Scroll down in virtual list atomically rebuilds 3-band layout with Clien highlighted in gw-list-selected
+  await emitEvenEvent(page, 'textEvent', { containerID: 9, containerName: 'gw-input', eventType: 2 });
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
-        return calls
-          .filter((c) => c.method === 'rebuildPageContainer')
-          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('Even Realities G2 Web Gateway Release')));
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { textObject?: Array<{ containerName?: string; content?: string; textColor?: number }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            c.method === 'rebuildPageContainer' &&
+            c.data?.textObject?.some((t) => t.containerName === 'gw-sel' && t.content?.includes('▶ Clien (1)') && t.textColor === 4),
+        );
+      }),
+    )
+    .toBe(true);
+
+  // Scroll back up to GeekNews (row 0) and select it with omitted enum 0 (CLICK_EVENT)
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0', eventType: 1 });
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0' });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { content?: string; textObject?: Array<{ content?: string }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            (c.method === 'textContainerUpgrade' && c.data?.content?.includes('▶ Even Realities G2 Web Gateway Release')) ||
+            (c.method === 'rebuildPageContainer' && c.data?.textObject?.some((t) => t.content?.includes('▶ Even Realities G2 Web Gateway Release'))),
+        );
       }),
     )
     .toBe(true);
 
   // 2. Select article 0 via explicit CLICK_EVENT
-  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0', eventType: 0 });
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -410,8 +431,8 @@ test('3-level navigation, manual scroll, auto-scroll toggle, omitted enum 0 clic
 
   // 5. Double-tap back: reader -> articles -> sites -> shutDownPageContainer
   await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-title', eventType: 3 });
-  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', eventType: 3 });
-  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', eventType: 3 });
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0', eventType: 3 });
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0', eventType: 3 });
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -473,18 +494,20 @@ test('reader rebuildPageContainer attaches menuObject and menuItemClickEvent ope
   await page.goto('/');
   await expect(page.locator('#pill-server')).toHaveText('서버 연결됨');
   // Enter site 0 -> article 0 via glasses events
-  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0', eventType: 0 });
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
-        return calls
-          .filter((c) => c.method === 'rebuildPageContainer')
-          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('Even Realities G2 Web Gateway Release')));
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { content?: string; textObject?: Array<{ content?: string }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            (c.method === 'textContainerUpgrade' && c.data?.content?.includes('▶ Even Realities G2 Web Gateway Release')) ||
+            (c.method === 'rebuildPageContainer' && c.data?.textObject?.some((t) => t.content?.includes('▶ Even Realities G2 Web Gateway Release'))),
+        );
       }),
     )
     .toBe(true);
-  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0', eventType: 0 });
 
   // Verify rebuildPageContainer payload sent to host contains menuObject with AI item
   await expect
@@ -502,16 +525,18 @@ test('reader rebuildPageContainer attaches menuObject and menuItemClickEvent ope
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { listObject?: Array<{ itemContainer?: { itemName?: string[] } }> } }> }).nativeCalls;
-        return calls
-          .filter((c) => c.method === 'rebuildPageContainer')
-          .some((c) => c.data?.listObject?.[0]?.itemContainer?.itemName?.some((n) => n.includes('한국어로 번역')));
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { content?: string; textObject?: Array<{ content?: string }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            (c.method === 'textContainerUpgrade' && c.data?.content?.includes('▶ 한국어로 번역')) ||
+            (c.method === 'rebuildPageContainer' && c.data?.textObject?.some((t) => t.content?.includes('▶ 한국어로 번역'))),
+        );
       }),
     )
     .toBe(true);
 
   // Select translate (item 0) -> renders AI result in reader
-  await emitEvenEvent(page, 'listEvent', { containerID: 1, containerName: 'gw-list', currentSelectItemIndex: 0, eventType: 0 });
+  await emitEvenEvent(page, 'textEvent', { containerID: 1, containerName: 'gw-row-0', eventType: 0 });
   await expect
     .poll(() =>
       page.evaluate(() => {

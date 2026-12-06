@@ -264,7 +264,7 @@ func (a *App) CreateSite(site store.Site) (store.Site, error) {
 		return store.Site{}, err
 	}
 	a.appendLog("Site added: " + created.Name)
-	if created.Enabled && a.scraper != nil {
+	if created.Enabled && created.Kind != store.SiteKindCollection && a.scraper != nil {
 		go func(siteID int64, name string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -353,6 +353,12 @@ func (a *App) TestSite(draft store.Site) scraper.TestSiteResult {
 func (a *App) ListArticles(siteID int64) ([]store.ArticleSummary, error) {
 	if a.store == nil {
 		return nil, errAppNotReady
+	}
+	site, err := a.store.GetSite(siteID)
+	if err == nil && site.Kind == store.SiteKindCollection {
+		opts := store.CollectionQueryOptions(site, 60, 0)
+		items, _, listErr := a.store.ListFilteredArticles(opts)
+		return items, listErr
 	}
 	return a.store.ListArticles(siteID, 60, 0)
 }

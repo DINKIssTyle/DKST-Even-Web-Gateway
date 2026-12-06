@@ -7,7 +7,7 @@
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-Run a local gateway server on your desktop and register your favorite web sources (RSS/Atom feeds, news/blog/forum lists, single web pages, **Wikipedia Random**) as well as **CORS Proxy routes**. Both the **Even Realities glasses plugin (EHPK)** and the built-in **PWA web app** connect to the gateway so you can browse and read cleanly. By connecting any OpenAI-compatible AI endpoint, you can automatically summarize or translate per site, or stream on-demand translations, summaries, and custom prompts for the full article you are reading.
+Run a local gateway server on your desktop and register your favorite web sources (RSS/Atom feeds, news/blog/forum lists, single web pages, **Wikipedia Random**), smart **Collections**, and **CORS Proxy routes**. Both the **Even Realities glasses plugin (EHPK)** and the built-in **PWA web app** connect to the gateway so you can browse and read cleanly. By connecting any OpenAI-compatible AI endpoint, you can automatically summarize or translate per site, or stream on-demand translations, summaries, and custom prompts for the full article you are reading.
 
 ## Architecture
 
@@ -20,12 +20,16 @@ Run a local gateway server on your desktop and register your favorite web source
 
 [Download Desktop Gateway App](https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases)
 
-- **Unified Sources Sidebar**: Organizes regular sites and CORS Proxy routes into groups (`SITE`, `CORS PROXY`, showing only non-empty groups), with a single **`+`** menu to add **Site / Wikipedia Random / CORS Proxy** and per-group `Refresh All` controls
+- **Unified Sources Sidebar**: Organizes regular sites, Collections, and CORS Proxy routes into groups (`SITE`, `CORS PROXY`, showing only non-empty groups), with a single **`+`** menu to add **Site / Wikipedia Random / Collection / CORS Proxy** and per-group `Refresh All` controls
 - **Flexible Web Collection**: Supports Auto (RSS → HTML list → single page), RSS/Atom feeds, HTML lists, single web pages, and **Wikipedia Random**, with selectable Static HTTP (fast) or Headless Chrome (JS/SPA) rendering
 - **Wikipedia Random**:
   - Add via **`+` → `Wikipedia Random`** with a dedicated panel where you only pick a name and language (`ko`, `en`, `ja`, `zh`, `de`, `fr`, `es`)
   - Uses the official MediaWiki Action API (`explaintext=1`, 600px thumbnails) over fast Static HTTP for clean, infobox-free plain text and thumbnails while complying with Wikimedia's User-Agent policy
   - Shares the existing **`AI`** tab so you can read e.g. English or Japanese Wikipedia automatically translated into your preferred language
+- **Smart Feeds (`Collection`)**:
+  - Add via **`+` → `Collection`** to combine articles from multiple sites into a single timeline sorted newest-first by collection time (Smart Playlist style)
+  - Configure editable **Collection Name**, **Included Sites** checkboxes (`Select All` / `Clear`), **Read Status** (`Unread only` / `Read only` / `All`), **Time Window**, **Include Keywords (OR/AND)**, **Exclude Keywords**, and live **`Preview Matches`**
+  - Shares the **`AI`** tab identically: a Collection's AI prompt takes priority when set, falling back to the original site's AI prompt when left blank
 - **Custom Parsing & Filtering**: CSS selectors for list items, titles, and bodies (comma-separated multi-selectors supported), automatic Readability extraction fallback, comma-separated title exclude keywords, drag-and-drop or up/down reordering, and pre-save parse test preview
 - **Image Optimization**: Extracts main article images while filtering out shared site logos; server-side resize proxy (`288×144` default for glasses, up to `1200×1200` for PWA)
 - **Remote Access & System Integration**: Local LAN (Wi-Fi) and Cloudflare Quick Tunnel (HTTPS), optional API Bearer token auth, opt-in PWA toggle in `Server Settings`, system tray resident mode, and Launch at Login
@@ -80,14 +84,16 @@ A built-in HTTP proxy engine that solves **CORS restrictions** when Even Realiti
 |---|---|
 | `GET /` | Embedded PWA web app (served when `EnablePWA` is enabled; `404` otherwise) |
 | `GET /api/health` | Server health status and registered site count |
-| `GET /api/sites` | List enabled sites |
-| `GET /api/sites/:id/articles` | List articles for a site (includes `aiTitle`, `hasAiContent`) |
-| `POST /api/sites/:id/refresh` | Immediately refresh a site |
+| `GET /api/sites` | List enabled sites and smart Collections |
+| `GET /api/sites/:id/articles` | List articles for a site or Collection (includes `aiTitle`, `hasAiContent`, `siteName`, `fetchedAt`) |
+| `POST /api/sites/:id/refresh` | Immediately refresh a site (for a Collection, refreshes its included source sites) |
 | `POST /api/sites/:id/next-random` | Fetch and cache the next random article for a Wikipedia Random source |
-| `GET /api/articles/:id` | Fetch full article content (extracts on demand if needed; includes `aiContentPending`) |
-| `POST /api/articles/:id/read` | Mark an article as read |
+| `GET /api/articles` | Unified article feed across sites ordered by collection time (`read=unread\|read\|all`, `site_ids`, `include`, `exclude`, `match_all`, `hours`, `since`, `limit`, `offset`) |
+| `GET /api/articles/search` | Full-text keyword search across articles (`q` required; optional `site_ids`, `read`, `hours`, `limit`, `offset`) |
+| `GET /api/articles/:id` | Fetch full article content (extracts on demand if needed; includes `aiContentPending`; optional `?collection_id=` prioritizes Collection AI prompt) |
+| `POST /api/articles/:id/read` | Mark an article as read or unread (defaults to read; pass `{"read": false}` to mark unread) |
 | `GET /api/ai/status` | Check AI availability, active model, and custom prompt status |
-| `POST /api/articles/:id/ai` | Run AI actions (`site_content`, `translate`, `summarize`, `custom1~3`) on cached article text (JSON & SSE streaming) |
+| `POST /api/articles/:id/ai` | Run AI actions (`site_content`, `translate`, `summarize`, `custom1~3`) on cached article text (JSON & SSE streaming, optional `collectionId`) |
 | `GET /api/image?url=...` | Image resize proxy (`288×144` default, up to `1200×1200` with `w`/`h`) |
 | `ANY /api/proxy/:slug` (`/*`) | Forward requests through a configured CORS Proxy route (`Access-Control-Allow-Origin: *`, caching, rate limiting, token auth) |
 

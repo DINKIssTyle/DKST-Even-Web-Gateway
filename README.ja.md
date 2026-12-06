@@ -7,7 +7,7 @@
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-デスクトップでローカルゲートウェイサーバーを起動し、お気に入りの Web ソース（RSS/Atom、ニュース・ブログ・掲示板一覧、単一 Web ページ、**Wikipedia ランダム**）や **CORS Proxy ルート**を登録することで、**Even Realities グラスプラグイン（EHPK）**および内蔵 **PWA Web アプリ**から快適に閲覧できるシステムです。OpenAI 互換 AI エンドポイントを接続すれば、サイト別の自動要約・翻訳はもちろん、閲覧中の記事全文に対するリアルタイムストリーミング翻訳・要約・カスタムプロンプト処理も行えます。
+デスクトップでローカルゲートウェイサーバーを起動し、お気に入りの Web ソース（RSS/Atom、ニュース・ブログ・掲示板一覧、単一 Web ページ、**Wikipedia ランダム**）、スマートまとめ（**Collection**）、**CORS Proxy ルート**を登録することで、**Even Realities グラスプラグイン（EHPK）**および内蔵 **PWA Web アプリ**から快適に閲覧できるシステムです。OpenAI 互換 AI エンドポイントを接続すれば、サイト別の自動要約・翻訳はもちろん、閲覧中の記事全文に対するリアルタイムストリーミング翻訳・要約・カスタムプロンプト処理も行えます。
 
 ## 構成
 
@@ -20,12 +20,16 @@
 
 [デスクトップゲートウェイアプリをダウンロード](https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases)
 
-- **統合 Sources 管理**：左側の **`Sources`** リストで通常サイトと CORS Proxy をグループ別（`SITE`、`CORS PROXY`、項目のあるグループのみ表示）に整理し、右上の **`+`** メニューから **Site / Wikipedia Random / CORS Proxy** を簡単に追加可能。グループごとの `Refresh All` 一括更新にも対応
+- **統合 Sources 管理**：左側の **`Sources`** リストで通常サイト・Collection と CORS Proxy をグループ別（`SITE`、`CORS PROXY`、項目のあるグループのみ表示）に整理し、右上の **`+`** メニューから **Site / Wikipedia Random / Collection / CORS Proxy** を簡単に追加可能。グループごとの `Refresh All` 一括更新にも対応
 - **多彩な Web ソース収集**：Auto（RSS → HTML 一覧 → 単一ページ）、RSS/Atom フィード、HTML 一覧、単一 Web ページ、**Wikipedia ランダム**に対応。静的 HTTP（高速）および Headless Chrome（JS/SPA）レンダリングを選択可能
 - **Wikipedia ランダム（`Wikipedia Random`）**：
   - **`+` → `Wikipedia Random`** の専用設定パネルで名前と言語（`ko`、`en`、`ja`、`zh`、`de`、`fr`、`es`）を選ぶだけで登録可能
   - 公式 MediaWiki Action API（`explaintext=1`、600px サムネイル）を高速な静的 HTTP で取得し、インフォボックスや Wiki マークアップを除いた見やすい本文とサムネイルを抽出（Wikimedia User-Agent ポリシー準拠）
   - 既存の **`AI`** タブを共有できるため、英語・韓国語版 Wikipedia を日本語へ自動翻訳しながら読むことも可能
+- **スマートまとめ（`Collection`）**：
+  - **`+` → `Collection`** から、スマートプレイリストのように複数サイトの記事を条件の組み合わせで 1 つのタイムライン（収集時刻の新しい順）にまとめて閲覧可能
+  - 右側パネルで **名称変更**、**対象サイトチェックボックス**（`Select All` / `Clear`）、**既読状態（`Unread only` / `Read only` / `All`）**、**期間フィルター**、**含むキーワード（OR/AND）・除外キーワード**、**プレビュー（`Preview Matches`）**を設定可能
+  - 既存の **`AI`** タブをそのまま共有し、Collection に設定された AI プロンプトがあれば元サイトより優先適用（未設定時は元サイトの AI プロンプトを使用）
 - **柔軟なパーサーとフィルタリング**：一覧・タイトル・本文の CSS セレクター（本文は `,` 区切りで複数指定可能）、未指定時の Readability 自動本文抽出、`,` 区切りのタイトル除外キーワード、ドラッグ＆ドロップおよび上下ボタンでの並び替え、保存前のパーステストプレビュー
 - **画像最適化**：記事の代表画像を優先抽出しサイト共通ロゴを自動除外。サーバー側リサイズプロキシ（グラス向けデフォルト `288×144`、PWA 向け最大 `1200×1200`）に対応
 - **リモート接続とシステム連携**：ローカル LAN（Wi-Fi）および Cloudflare Quick Tunnel（HTTPS）、任意の API Bearer トークン認証、`Server Settings` のオプトイン PWA 切替、システムトレイ常駐、ログイン時自動起動
@@ -80,14 +84,16 @@ Even Realities グラスプラグイン（WebView）から外部 API を直接�
 |---|---|
 | `GET /` | 内蔵 PWA Web アプリ（`EnablePWA` 有効時に配信、無効時は `404`） |
 | `GET /api/health` | サーバー状態と登録サイト数の確認 |
-| `GET /api/sites` | 有効なサイト一覧を取得 |
-| `GET /api/sites/:id/articles` | サイトの記事一覧を取得（`aiTitle`、`hasAiContent` を含む） |
-| `POST /api/sites/:id/refresh` | サイトを即座に更新 |
+| `GET /api/sites` | 有効なサイトおよびスマート Collection 一覧を取得 |
+| `GET /api/sites/:id/articles` | サイトまたは Collection の記事一覧を取得（`aiTitle`、`hasAiContent`、`siteName`、`fetchedAt` を含む） |
+| `POST /api/sites/:id/refresh` | サイトを即座に更新（Collection の場合は対象元サイトを一括更新） |
 | `POST /api/sites/:id/next-random` | Wikipedia ランダムサイトの次のランダム記事を 1 件取得・キャッシュ |
-| `GET /api/articles/:id` | 記事の詳細本文を取得（必要に応じオンデマンド抽出、`aiContentPending` を含む） |
-| `POST /api/articles/:id/read` | 記事を既読にする |
+| `GET /api/articles` | 全サイト統合の記事一覧を取得（収集時刻降順、`read=unread\|read\|all`、`site_ids`、`include`、`exclude`、`match_all`、`hours`、`since`、`limit`、`offset` 対応） |
+| `GET /api/articles/search` | キーワードによる全記事検索（`q` 必須、`site_ids`、`read`、`hours`、`limit`、`offset` 対応） |
+| `GET /api/articles/:id` | 記事の詳細本文を取得（必要に応じオンデマンド抽出、`aiContentPending` を含む、`?collection_id=` 指定時は Collection の AI プロンプトを優先） |
+| `POST /api/articles/:id/read` | 記事を既読/未読にする（デフォルト既読、`{"read": false}` で未読に戻す） |
 | `GET /api/ai/status` | AI 有効状態、モデル、カスタムプロンプト設定を取得 |
-| `POST /api/articles/:id/ai` | キャッシュ済み記事全文へ AI アクション（`site_content`、`translate`、`summarize`、`custom1~3`）を実行（JSON および SSE ストリーミング対応） |
+| `POST /api/articles/:id/ai` | キャッシュ済み記事全文へ AI アクション（`site_content`、`translate`、`summarize`、`custom1~3`）を実行（JSON および SSE ストリーミング、任意の `collectionId` 対応） |
 | `GET /api/image?url=...` | 代表画像リサイズプロキシ（デフォルト `288×144`、`w`/`h` 指定で最大 `1200×1200`） |
 | `ANY /api/proxy/:slug` (`/*`) | 登録済み CORS Proxy ルートへリクエストを中継（`Access-Control-Allow-Origin: *`、キャッシュ・レート制限・トークン認証対応） |
 

@@ -5,7 +5,7 @@ import { GlassesDisplay, type GlassesFrame, type GlassesMenuItem, type GlassesSt
 import { t, type I18nKey } from './i18n.ts';
 import { SettingsStore } from './native-settings.ts';
 import { nativeTimers } from './native-timers.ts';
-import { NavigationState, type ListEntry } from './navigation.ts';
+import { NavigationState, sliceVisibleList, type ListEntry } from './navigation.ts';
 import { blankImageBytes, coverPhotoGeometry, effectiveVisibleLines, photoGeometry, renderGrayscaleImage } from './render.ts';
 import { DEFAULT_SETTINGS, normalizeServerUrl, sanitizeSettings, type ImageDisplayMode, type Language, type Settings } from './settings.ts';
 import { installInteractionGuards } from './ui-interaction.ts';
@@ -51,8 +51,9 @@ let serverInputsDirty = false;
 
 const glasses = new GlassesDisplay(
   {
-    onListSelect: (index) => void handleListSelect(index),
-    onListLongPress: (index) => void handleListLongPress(index),
+    onListScroll: (delta) => handleListScroll(delta),
+    onListSelect: () => void handleListSelect(),
+    onListLongPress: () => void handleListLongPress(),
     onMenuClick: (itemID) => handleMenuClick(itemID),
     onReaderTap: () => handleReaderTap(),
     onReaderScroll: (delta) => handleReaderScroll(delta),
@@ -184,10 +185,30 @@ function startAutoScroll() {
   syncStatusAndPreview();
 }
 
+function handleNextArticle(forceForeground = false) {
+  if (nav.screen !== 'reader') return;
+  if (nav.autoScrolling) stopAutoScroll();
+  const next = nav.adjacentArticle(1);
+  if (next) {
+    void openArticle(next.id, false, forceForeground);
+  } else if (nav.isWikipediaRandom() && nav.selectedSite) {
+    void openNextRandomWikipedia(nav.selectedSite, false, forceForeground);
+  } else if (!nav.helpMode && nav.selectedSite && nav.openEndOfList()) {
+    cancelAIRequest(false);
+    cancelArticlePhoto(true);
+    syncGlasses(forceForeground);
+    syncStatusAndPreview();
+  }
+}
+
 function handleReaderTap() {
   if (nav.screen !== 'reader') return;
   if (settings.tapAction === 'nextPage') {
     handleReaderScroll(1);
+    return;
+  }
+  if (settings.tapAction === 'nextArticle') {
+    handleNextArticle();
     return;
   }
   if (nav.autoScrolling) stopAutoScroll();
@@ -358,6 +379,8 @@ async function runAIAction(action: string, forceForeground = false) {
     syncStatusAndPreview();
   };
 
+  const activeCollectionId = nav.selectedSite?.kind === 'collection' ? nav.selectedSite.id : undefined;
+
   try {
     const res = await api.runArticleAIStream(
       articleId,
@@ -373,7 +396,8 @@ async function runAIAction(action: string, forceForeground = false) {
           if (gen !== aiGeneration) return;
           const isFirst = !streamStarted;
           streamStarted = true;
-          nav.applyAIResult(streamLabel, streamTitle, accumulated, !isFirst);
+          const preserveCover = action === 'site_content' || !isFirst;
+          nav.applyAIResult(streamLabel, streamTitle, accumulated, !isFirst, preserveCover);
 
           const elapsed = Date.now() - lastStreamFlushAt;
           if (isFirst || elapsed >= 450) {
@@ -391,6 +415,8 @@ async function runAIAction(action: string, forceForeground = false) {
         },
       },
       controller.signal,
+      45000,
+      activeCollectionId,
     );
     if (gen !== aiGeneration) return;
     stopAIAnimation();
@@ -399,7 +425,8 @@ async function runAIAction(action: string, forceForeground = false) {
       const summary = nav.articles.find((a) => a.id === articleId);
       if (summary) summary.hasAiContent = true;
     }
-    nav.applyAIResult(res.label || streamLabel, res.title || streamTitle, res.contentText, streamStarted);
+    const preserveCover = action === 'site_content' || streamStarted;
+    nav.applyAIResult(res.label || streamLabel, res.title || streamTitle, res.contentText, streamStarted, preserveCover);
     syncGlasses(forceForeground);
     syncStatusAndPreview();
   } catch (err) {
@@ -425,7 +452,7 @@ function handleBackOrExit(forceForeground = false): boolean {
   nav.refreshing = false;
   nav.message = '';
   const wasReader = nav.screen === 'reader';
-  const wentBack = nav.goBack();
+  const wentBack = nav.goBack(settings.listLines);
   if (wentBack) {
     if (wasReader && nav.screen !== 'reader') cancelArticlePhoto(true);
     syncGlasses(forceForeground);
@@ -434,23 +461,19 @@ function handleBackOrExit(forceForeground = false): boolean {
   return wentBack;
 }
 
-async function handleListSelect(listIndex: number) {
+function handleListScroll(delta: -1 | 1) {
+  if (nav.scrollList(delta, listEntries.length, settings.listLines)) {
+    syncGlasses();
+    syncStatusAndPreview();
+  }
+}
+
+async function handleListSelect() {
+  const listIndex = nav.activeListIndex(listEntries.length);
   const entry = listEntries[listIndex];
   if (!entry) return;
 
   if (nav.screen === 'sites') {
-    if (entry.kind === 'prev') {
-      nav.sitePage = Math.max(0, nav.sitePage - 1);
-      syncGlasses();
-      syncStatusAndPreview();
-      return;
-    }
-    if (entry.kind === 'next') {
-      nav.sitePage += 1;
-      syncGlasses();
-      syncStatusAndPreview();
-      return;
-    }
     if (entry.kind === 'help') {
       cancelArticlePhoto(true);
       nav.openHelp(t(settings.language, 'helpTitle'), t(settings.language, 'helpBody'));
@@ -490,18 +513,6 @@ async function handleListSelect(listIndex: number) {
   }
 
   if (nav.screen === 'articles') {
-    if (entry.kind === 'prev') {
-      nav.prevArticlePage();
-      syncGlasses();
-      syncStatusAndPreview();
-      return;
-    }
-    if (entry.kind === 'next') {
-      nav.nextArticlePage();
-      syncGlasses();
-      syncStatusAndPreview();
-      return;
-    }
     if (entry.itemIndex === undefined || entry.itemIndex < 0) return;
     const art = nav.articles[entry.itemIndex];
     if (!art) return;
@@ -509,8 +520,9 @@ async function handleListSelect(listIndex: number) {
   }
 }
 
-async function handleListLongPress(listIndex: number) {
+async function handleListLongPress() {
   if (nav.screen === 'sites') {
+    const listIndex = nav.activeListIndex(listEntries.length);
     const entry = listEntries[listIndex];
     if (!entry || entry.kind !== 'item' || entry.itemIndex === undefined || entry.itemIndex < 0) return;
     const site = nav.sites[entry.itemIndex];
@@ -566,7 +578,7 @@ async function refreshCurrentSiteArticles() {
   syncGlasses();
   syncStatusAndPreview();
   try {
-    const [res] = await Promise.all([api.refreshSite(siteId, signal), refreshAIStatus(signal)]);
+    const [res] = await Promise.all([api.refreshSite(siteId, signal, true), refreshAIStatus(signal)]);
     if (gen !== navGeneration) return;
     nav.enterSite(res.site, res.articles);
     serverConnected = true;
@@ -705,7 +717,8 @@ async function openArticle(articleId: number, resumeAutoScroll = false, forceFor
   syncGlasses(forceForeground);
   syncStatusAndPreview();
   try {
-    const [detail] = await Promise.all([api.getArticle(articleId, signal), refreshAIStatus(signal)]);
+    const activeCollectionId = nav.selectedSite?.kind === 'collection' ? nav.selectedSite.id : undefined;
+    const [detail] = await Promise.all([api.getArticle(articleId, signal, activeCollectionId), refreshAIStatus(signal)]);
     if (gen !== navGeneration) return;
     nav.openArticle(detail, settings.imageMode === 'cover');
     void api.markRead(articleId).catch(() => {});
@@ -816,20 +829,25 @@ function buildFrame(): GlassesFrame {
 
   if (nav.screen === 'sites') {
     const emptyLabel = nav.loading ? busyLabel : nav.message || t(lang, 'noSites');
+    listEntries = nav.buildSiteEntries(emptyLabel, t(lang, 'helpMenu'));
+    const win = sliceVisibleList(listEntries, nav.siteIndex, nav.siteScrollTop, settings.listLines);
+    nav.siteIndex = win.index;
+    nav.siteScrollTop = win.scrollTop;
     const headerLeft = nav.loading
       ? busyLabel
       : nav.message
         ? nav.message
-        : `${t(lang, 'sitesHeader')} (${nav.sites.length})`;
-    listEntries = nav.buildSiteListEntries(t(lang, 'prevPage'), t(lang, 'nextPage'), emptyLabel, t(lang, 'helpMenu'));
-    const stateTag = nav.sites.length === 0 ? `:${nav.loading ? (nav.refreshing ? 'refreshing' : 'loading') : nav.message || 'empty'}` : '';
+        : nav.sites.length > 0
+          ? `${t(lang, 'sitesHeader')} (${win.index + 1}/${win.total})`
+          : `${t(lang, 'sitesHeader')} (0)`;
     return {
       mode: 'sites',
       headerLeft,
       time,
       battery,
-      listKey: `sites:${lang}:${nav.sitePage}:${nav.sites.map((s) => `${s.id}:${s.articleCount}`).join(',')}${stateTag}`,
-      listItems: listEntries.map((e) => e.label),
+      listItems: win.items,
+      selectedRow: win.selectedRow,
+      listRows: settings.listLines,
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,
       imageScale: settings.imageScale,
@@ -847,13 +865,17 @@ function buildFrame(): GlassesFrame {
       aiStatus.customPrompts,
       t(lang, 'aiCustomPrompt'),
     );
+    const win = sliceVisibleList(listEntries, nav.aiMenuIndex, nav.aiMenuScrollTop, settings.listLines);
+    nav.aiMenuIndex = win.index;
+    nav.aiMenuScrollTop = win.scrollTop;
     return {
       mode: 'ai_menu',
       headerLeft: t(lang, 'aiMenuTitle'),
       time,
       battery,
-      listKey: `ai_menu:${lang}:${listEntries.map((e) => e.label).join('|')}`,
-      listItems: listEntries.map((e) => e.label),
+      listItems: win.items,
+      selectedRow: win.selectedRow,
+      listRows: settings.listLines,
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,
       imageScale: settings.imageScale,
@@ -866,13 +888,16 @@ function buildFrame(): GlassesFrame {
 
   if (nav.screen === 'end_of_list') {
     listEntries = nav.buildEndOfListEntries(t(lang, 'endOfListBack'), t(lang, 'endOfListRefresh'));
+    const win = sliceVisibleList(listEntries, nav.endOfListIndex, 0, settings.listLines);
+    nav.endOfListIndex = win.index;
     return {
       mode: 'end_of_list',
       headerLeft: nav.loading ? busyLabel : t(lang, 'endOfListTitle'),
       time,
       battery,
-      listKey: `end_of_list:${lang}:${nav.selectedSite?.id ?? 0}:${nav.loading ? 'loading' : 'ready'}`,
-      listItems: listEntries.map((e) => e.label),
+      listItems: win.items,
+      selectedRow: win.selectedRow,
+      listRows: settings.listLines,
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,
       imageScale: settings.imageScale,
@@ -885,20 +910,26 @@ function buildFrame(): GlassesFrame {
 
   if (nav.screen === 'articles') {
     const emptyLabel = nav.loading ? busyLabel : nav.message || t(lang, 'noArticles');
+    listEntries = nav.buildArticleEntries(emptyLabel);
+    const win = sliceVisibleList(listEntries, nav.articleIndex, nav.articleScrollTop, settings.listLines);
+    nav.articleIndex = win.index;
+    nav.articleScrollTop = win.scrollTop;
+    const siteName = nav.selectedSite?.name || t(lang, 'sitesHeader');
     const headerLeft = nav.loading
       ? busyLabel
       : nav.message
         ? nav.message
-        : nav.selectedSite?.name || t(lang, 'sitesHeader');
-    listEntries = nav.buildArticleListEntries(t(lang, 'prevPage'), t(lang, 'nextPage'), emptyLabel);
-    const stateTag = nav.articles.length === 0 ? `:${nav.loading ? (nav.refreshing ? 'refreshing' : 'loading') : nav.message || 'empty'}` : '';
+        : nav.articles.length > 0
+          ? `${siteName} (${win.index + 1}/${win.total})`
+          : siteName;
     return {
       mode: 'articles',
       headerLeft,
       time,
       battery,
-      listKey: `articles:${nav.selectedSite?.id}:${nav.articleOffset}:${nav.articles.map((a) => `${a.id}:${a.isRead ? 1 : 0}:${a.hasAiContent ? 1 : 0}:${a.aiTitle || ''}`).join(',')}${stateTag}`,
-      listItems: listEntries.map((e) => e.label),
+      listItems: win.items,
+      selectedRow: win.selectedRow,
+      listRows: settings.listLines,
       visibleLines: settings.visibleLines,
       showImages: settings.showImages,
       imageScale: settings.imageScale,
@@ -1080,6 +1111,12 @@ function mountUI() {
             </select>
           </label>
           <label class="field">
+            <span data-i18n="listLines"></span>
+            <select id="sel-list-lines">
+              ${[3, 4, 5, 6, 7, 8, 9].map((n) => `<option value="${n}">${n}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">
             <span data-i18n="visibleLines"></span>
             <select id="sel-lines">
               ${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}">${n}</option>`).join('')}
@@ -1099,6 +1136,7 @@ function mountUI() {
             <select id="sel-tap-action">
               <option value="autoScroll" data-i18n="tapAutoScroll"></option>
               <option value="nextPage" data-i18n="tapNextPage"></option>
+              <option value="nextArticle" data-i18n="tapNextArticle"></option>
             </select>
           </label>
         </div>
@@ -1189,6 +1227,9 @@ function mountUI() {
   root.querySelector('#sel-lang')?.addEventListener('change', (e) => {
     void persistSettings({ language: (e.target as HTMLSelectElement).value as Language });
   });
+  root.querySelector('#sel-list-lines')?.addEventListener('change', (e) => {
+    void persistSettings({ listLines: Number((e.target as HTMLSelectElement).value) });
+  });
   root.querySelector('#sel-lines')?.addEventListener('change', (e) => {
     void persistSettings({ visibleLines: Number((e.target as HTMLSelectElement).value) });
   });
@@ -1196,7 +1237,7 @@ function mountUI() {
     void persistSettings({ scrollUnit: (e.target as HTMLSelectElement).value as 'page' | 'line' });
   });
   root.querySelector('#sel-tap-action')?.addEventListener('change', (e) => {
-    void persistSettings({ tapAction: (e.target as HTMLSelectElement).value as 'autoScroll' | 'nextPage' });
+    void persistSettings({ tapAction: (e.target as HTMLSelectElement).value as 'autoScroll' | 'nextPage' | 'nextArticle' });
   });
   root.querySelector('#inp-auto-sec')?.addEventListener('change', (e) => {
     void persistSettings({ autoScrollSeconds: Number((e.target as HTMLInputElement).value) });
@@ -1267,6 +1308,7 @@ function syncSettingsControls() {
     }
   };
   setVal('sel-lang', settings.language);
+  setVal('sel-list-lines', String(settings.listLines));
   setVal('sel-lines', String(settings.visibleLines));
   setVal('sel-scroll-unit', settings.scrollUnit);
   setVal('sel-tap-action', settings.tapAction);

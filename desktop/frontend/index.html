@@ -64,10 +64,11 @@
 
     <section class="panel editor-panel">
       <div class="tabs">
-        <button class="tab active" data-tab="articles" data-modes="site,wiki">Articles &amp; Preview</button>
+        <button class="tab active" data-tab="articles" data-modes="site,wiki,collection">Articles &amp; Preview</button>
         <button class="tab" data-tab="edit" data-modes="site">Site Settings / Parser</button>
         <button class="tab" data-tab="wiki" data-modes="wiki" hidden>Wikipedia Settings</button>
-        <button class="tab" data-tab="site-ai" data-modes="site,wiki">AI</button>
+        <button class="tab" data-tab="collection" data-modes="collection" hidden>Collection Settings</button>
+        <button class="tab" data-tab="site-ai" data-modes="site,wiki,collection">AI</button>
         <button class="tab" data-tab="proxy" data-modes="proxy" hidden>CORS Proxy</button>
         <button class="tab" data-tab="logs">Server Logs</button>
       </div>
@@ -224,6 +225,90 @@
         </form>
       </div>
 
+      <div id="tab-collection" class="tab-body">
+        <form id="collection-form" class="form">
+          <input type="hidden" id="col-id" />
+          <input type="hidden" id="col-sort-order" />
+          <p class="muted" style="margin:0;font-size:12px;">
+            Smart feed that combines articles from selected sites using read status, keyword, and time rules — sorted newest-first by collection time. Collection AI prompts (AI tab) take priority over individual site prompts.
+          </p>
+          <div class="row">
+            <label>
+              Collection Name
+              <input id="col-name" type="text" placeholder="e.g. Unread Tech News" required />
+            </label>
+            <label>
+              Read Status
+              <select id="col-read-filter">
+                <option value="unread">Unread only</option>
+                <option value="read">Read only</option>
+                <option value="all">All (Read &amp; Unread)</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label>
+              Time Window
+              <select id="col-max-age">
+                <option value="0">All time</option>
+                <option value="24">Last 24 hours</option>
+                <option value="72">Last 3 days (72h)</option>
+                <option value="168">Last 7 days</option>
+                <option value="720">Last 30 days</option>
+              </select>
+            </label>
+            <label>
+              Max Articles
+              <input id="col-max" type="number" min="1" max="100" value="40" />
+            </label>
+          </div>
+          <div class="row">
+            <label>
+              Include Keywords (optional, comma-separated)
+              <input id="col-include-keywords" type="text" placeholder="e.g. AI, Apple, Go" />
+            </label>
+            <label>
+              Include Match
+              <select id="col-match-all">
+                <option value="any">Match Any (OR)</option>
+                <option value="all">Match All (AND)</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            Exclude Keywords (optional, comma-separated)
+            <input id="col-exclude-keywords" type="text" placeholder="e.g. ad, sponsor" />
+          </label>
+          <div class="collection-sites-section">
+            <div class="collection-sites-head">
+              <span class="section-label" style="margin:0;">Included Sites</span>
+              <div class="head-actions">
+                <button type="button" id="btn-col-select-all" class="btn tiny">Select All</button>
+                <button type="button" id="btn-col-clear-all" class="btn tiny">Clear</button>
+              </div>
+            </div>
+            <div id="col-sites-checklist" class="collection-sites-box"></div>
+          </div>
+          <label class="checkbox">
+            <input id="col-enabled" type="checkbox" checked />
+            Enabled (visible to Even glasses &amp; PWA)
+          </label>
+          <div class="form-actions">
+            <button type="button" id="btn-test-collection" class="btn">Preview Matches</button>
+            <button type="submit" class="btn primary">Save Collection</button>
+            <button type="button" id="btn-delete-collection" class="btn danger" hidden>Delete</button>
+          </div>
+          <div id="col-delete-confirm-bar" class="confirm-bar" hidden>
+            <span>Delete this collection? (Source sites and articles are kept.)</span>
+            <div class="confirm-actions">
+              <button type="button" id="btn-confirm-delete-col" class="btn small danger solid">Confirm Delete</button>
+              <button type="button" id="btn-cancel-delete-col" class="btn small">Cancel</button>
+            </div>
+          </div>
+        </form>
+        <div id="col-test-result" class="test-result" hidden></div>
+      </div>
+
       <div id="tab-site-ai" class="tab-body">
         <div class="panel-head">
           <h3 id="site-ai-title">Site AI Processing</h3>
@@ -354,6 +439,10 @@
         <button type="button" id="btn-pick-wiki" class="picker-card">
           <div class="picker-title">Wikipedia Random</div>
           <div class="picker-desc">Endless random Wikipedia articles by language (supports AI translation)</div>
+        </button>
+        <button type="button" id="btn-pick-collection" class="picker-card">
+          <div class="picker-title">Collection</div>
+          <div class="picker-desc">Smart feed combining articles by sites, read status, and keywords</div>
         </button>
         <button type="button" id="btn-pick-proxy" class="picker-card">
           <div class="picker-title">CORS Proxy</div>

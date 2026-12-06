@@ -7,7 +7,7 @@
 <div align="center"><img src="docs/Main.png" alt="Demo image" width="650"><br><br></div>
 <div align="center"><img src="docs/Main2.png" alt="Demo image" width="650"><br><br></div>
 
-데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지, **위키백과 랜덤**)와 **CORS Proxy 라우트**를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 콘텐츠를 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
+데스크탑에서 로컬 게이트웨이 서버를 실행하고 원하는 웹사이트(RSS/Atom, 뉴스·블로그·게시판 목록, 단일 웹페이지, **위키백과 랜덤**), 스마트 모아보기(**Collection**), **CORS Proxy 라우트**를 등록하면, **Even Realities 안경 플러그인(EHPK)**과 내장 **PWA 웹앱**이 서버에 접속해 콘텐츠를 탐색하고 읽을 수 있는 시스템입니다. OpenAI 호환 AI 엔드포인트를 연결하면 사이트별 자동 요약·번역은 물론, 보고 있는 아티클 전체를 실시간 스트리밍으로 번역·요약·커스텀 프롬프트 처리할 수 있습니다.
 
 ## 구성
 
@@ -20,12 +20,16 @@
 
 [데스크탑 게이트웨이 앱 다운로드](https://github.com/DINKIssTyle/DKST-Even-Web-Gateway/releases)
 
-- **통합 Sources 관리**: 좌측 **`Sources`** 목록에서 일반 사이트와 CORS Proxy를 그룹별(`SITE`, `CORS PROXY`)로 정리해 표시하며(항목이 있는 그룹만 표시), 우상단 **`+`** 메뉴에서 **Site / Wikipedia Random / CORS Proxy**를 간편하게 추가하고 그룹별 `Refresh All`로 일괄 새로고침 가능
+- **통합 Sources 관리**: 좌측 **`Sources`** 목록에서 일반 사이트와 CORS Proxy를 그룹별(`SITE`, `CORS PROXY`)로 정리해 표시하며(항목이 있는 그룹만 표시), 우상단 **`+`** 메뉴에서 **Site / Wikipedia Random / Collection / CORS Proxy**를 간편하게 추가하고 그룹별 `Refresh All`로 일괄 새로고침 가능
 - **다양한 웹 소스 수집**: Auto(RSS → HTML 목록 → 단일 페이지), RSS/Atom 피드, HTML 목록, 단일 웹페이지, **위키백과 랜덤** 지원; 정적 HTTP(고속) 및 Headless Chrome(JS/SPA) 렌더링 모드 선택 가능
 - **위키백과 랜덤 (`Wikipedia Random`)**:
   - **`+` → `Wikipedia Random`**으로 전용 설정 패널에서 이름과 언어(`ko`, `en`, `ja`, `zh`, `de`, `fr`, `es`)만 선택하면 바로 등록 가능
   - 공식 MediaWiki Action API(`explaintext=1`, 600px 썸네일)를 정적 HTTP로 호출해 인포박스·위키 마크업이 제거된 깔끔한 본문과 대표 이미지를 수집 (Wikimedia User-Agent 정책 준수)
   - 기존 **`AI`** 탭을 그대로 공유해 영문·일문 위키백과를 한국어로 자동 번역하며 감상 가능
+- **스마트 모아보기 (`Collection`)**:
+  - **`+` → `Collection`**으로 스마트 플레이리스트처럼 여러 사이트의 아티클을 조건 조합으로 한 목록에 모아 읽을 수 있는 기능 (수집시간 최신순 정렬)
+  - 우측 설정 패널에서 **이름 수정**, **포함할 사이트 체크박스 선택**(`Select All` / `Clear`), **읽음 상태(`Unread only` / `Read only` / `All`)**, **기간 필터**, **포함 키워드(OR/AND) 및 제외 키워드**, **미리보기(`Preview Matches`)** 지원
+  - 기존 **`AI`** 탭을 동일하게 공유하며, Collection에 설정된 AI 프롬프트가 있으면 원 사이트 프롬프트보다 우선 적용 (비어 있으면 원 사이트 프롬프트 사용)
 - **유연한 파서 및 필터링**: 목록·제목·본문 CSS 셀렉터(본문은 `,`로 다중 셀렉터 지정 가능), 미지정 시 Readability 자동 본문 추출, `,`로 구분한 제목 제외 키워드 필터링, 드래그 앤 드롭 및 위/아래 버튼으로 사이트 순서 정렬, 저장 전 파싱 테스트 미리보기
 - **이미지 최적화**: 본문 대표 이미지 우선 추출 및 사이트 공통 로고 자동 제외, 안경용 기본 `288×144` 및 PWA용 최대 `1200×1200` 서버측 리사이즈 프록시 지원
 - **원격 연결 및 시스템 통합**: 로컬 LAN(Wi-Fi) 및 Cloudflare Quick Tunnel(HTTPS) 지원, 선택적 API Bearer 토큰 인증, `Server Settings`의 옵트인 PWA 웹 접속 토글, 시스템 트레이 상주 및 로그인 시 자동 실행
@@ -80,14 +84,16 @@ Even Realities 안경 플러그인(WebView)에서 외부 API를 직접 호출할
 |---|---|
 | `GET /` | 내장 PWA 웹앱 (`EnablePWA` 활성화 시 서빙, 비활성 시 `404`) |
 | `GET /api/health` | 서버 상태 및 등록 사이트 수 확인 |
-| `GET /api/sites` | 활성화된 사이트 목록 조회 |
-| `GET /api/sites/:id/articles` | 사이트 아티클 목록 조회 (`aiTitle`, `hasAiContent` 포함) |
-| `POST /api/sites/:id/refresh` | 사이트 즉시 새로고침 |
+| `GET /api/sites` | 활성화된 사이트 및 스마트 Collection 목록 조회 |
+| `GET /api/sites/:id/articles` | 사이트 또는 Collection 아티클 목록 조회 (`aiTitle`, `hasAiContent`, `siteName`, `fetchedAt` 포함) |
+| `POST /api/sites/:id/refresh` | 사이트 즉시 새로고침 (Collection의 경우 포함된 원본 사이트 일괄 새로고침) |
 | `POST /api/sites/:id/next-random` | 위키백과 랜덤 사이트의 다음 랜덤 문서 1건 즉시 조회 및 캐시 |
-| `GET /api/articles/:id` | 아티클 상세 본문 즉시 조회 (필요 시 온디맨드 추출, `aiContentPending` 포함) |
-| `POST /api/articles/:id/read` | 아티클 읽음 표시 |
+| `GET /api/articles` | 전체 사이트 통합 아티클 목록 조회 (수집시간 최신순, `read=unread\|read\|all`, `site_ids`, `include`, `exclude`, `match_all`, `hours`, `since`, `limit`, `offset` 지원) |
+| `GET /api/articles/search` | 키워드 기반 전체 아티클 검색 (`q` 필수, `site_ids`, `read`, `hours`, `limit`, `offset` 지원) |
+| `GET /api/articles/:id` | 아티클 상세 본문 즉시 조회 (필요 시 온디맨드 추출, `aiContentPending` 포함, `?collection_id=` 지정 시 Collection AI 프롬프트 우선 적용) |
+| `POST /api/articles/:id/read` | 아티클 읽음/안읽음 표시 (기본 읽음, `{"read": false}`로 읽음 해제 지원) |
 | `GET /api/ai/status` | AI 활성화 여부, 모델, 사용자 지정 프롬프트 상태 조회 |
-| `POST /api/articles/:id/ai` | 캐시된 아티클 전체에 AI 액션(`site_content`, `translate`, `summarize`, `custom1~3`) 실행 (JSON 및 SSE 스트리밍 지원) |
+| `POST /api/articles/:id/ai` | 캐시된 아티클 전체에 AI 액션(`site_content`, `translate`, `summarize`, `custom1~3`) 실행 (JSON 및 SSE 스트리밍, optional `collectionId` 지원) |
 | `GET /api/image?url=...` | 대표 이미지 리사이즈 프록시 (기본 `288×144`, `w`/`h` 지정 시 최대 `1200×1200`) |
 | `ANY /api/proxy/:slug` (`/*`) | 등록된 CORS Proxy 라우트로 요청 중계 (`Access-Control-Allow-Origin: *`, 캐시·레이트 리밋·토큰 인증 지원) |
 

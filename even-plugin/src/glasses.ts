@@ -2,8 +2,6 @@ import {
   CreateStartUpPageContainer,
   DeviceConnectType,
   ImageRawDataUpdate,
-  ListContainerProperty,
-  ListItemContainerProperty,
   MenuContainerProperty,
   MenuItemProperty,
   OsEventTypeList,
@@ -15,11 +13,35 @@ import {
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk';
 import { brightnessToRatio, type Brightness, type ImageScale } from './appearance.ts';
-import { NATIVE_LINE_HEIGHT, truncateListItem, truncateToWidth } from './display-lines.ts';
+import { NATIVE_LINE_HEIGHT, truncateToWidth } from './display-lines.ts';
 import { buildHeaderLayout, HEADER_HEIGHT } from './hud-status.ts';
 import { nativeTimers } from './native-timers.ts';
-import { BODY_Y, coverPhotoGeometry, inlineBodyY, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
-import type { ScreenMode } from './navigation.ts';
+import { coverPhotoGeometry, inlineBodyY, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
+import { VIRTUAL_LIST_ROWS, type ScreenMode } from './navigation.ts';
+
+const VLIST_START_Y = HEADER_HEIGHT + 7; // 34px, cleanly below header & gw-input (0..33)
+const VLIST_LINE_HEIGHT = NATIVE_LINE_HEIGHT;
+
+function createInputSinkContainer(xPosition: number, zOrderIndex: number) {
+  return new TextContainerProperty({
+    containerID: 9,
+    containerName: 'gw-input',
+    xPosition,
+    yPosition: 0,
+    width: 24,
+    height: HEADER_HEIGHT + 6, // 33px > 1 line height -> no vertical overflow, non-overlapping with y=34
+    paddingLength: 0,
+    borderWidth: 0,
+    content: ' ',
+    textColor: 0,
+    isEventCapture: 1,
+    zOrderIndex,
+  }).toJson();
+}
+
+function isListMode(mode: ScreenMode): boolean {
+  return mode === 'sites' || mode === 'articles' || mode === 'ai_menu' || mode === 'end_of_list';
+}
 
 export interface GlassesMenuItem {
   itemID: number;
@@ -31,9 +53,10 @@ export interface GlassesFrame {
   headerLeft: string;
   time: string;
   battery: string;
-  // List mode fields
-  listKey?: string;
+  // Virtual list mode fields
   listItems?: string[];
+  selectedRow?: number;
+  listRows?: number;
   // Reader mode fields
   articleId?: string;
   title?: string;
@@ -50,8 +73,9 @@ export interface GlassesFrame {
 }
 
 export interface GlassesActions {
-  onListSelect(index: number): void;
-  onListLongPress(index: number): void;
+  onListScroll(delta: -1 | 1): void;
+  onListSelect(): void;
+  onListLongPress(): void;
   onMenuClick?(itemID: number): void;
   onReaderTap(): void;
   onReaderScroll(delta: -1 | 1): void;
@@ -101,7 +125,6 @@ export class GlassesDisplay {
   private bodyKey = '';
   private articlePhotoKey = '';
   private photoRef?: number[];
-  private lastListIndex = 0;
 
   constructor(private actions: GlassesActions, private onStatus: (status: GlassesStatusKey) => void) {}
 
@@ -215,16 +238,15 @@ export class GlassesDisplay {
           }
 
           const currentMode = this.latest?.mode ?? 'sites';
-          if (currentMode === 'sites' || currentMode === 'articles' || currentMode === 'ai_menu' || currentMode === 'end_of_list') {
-            if (typeof event.listEvent?.currentSelectItemIndex === 'number') {
-              this.lastListIndex = event.listEvent.currentSelectItemIndex;
-            }
-            if (type === OsEventTypeList.CLICK_EVENT) {
-              const idx = event.listEvent?.currentSelectItemIndex ?? this.lastListIndex;
-              this.actions.onListSelect(idx);
+          if (isListMode(currentMode)) {
+            if (type === OsEventTypeList.SCROLL_TOP_EVENT) {
+              this.actions.onListScroll(-1);
+            } else if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT) {
+              this.actions.onListScroll(1);
+            } else if (type === OsEventTypeList.CLICK_EVENT) {
+              this.actions.onListSelect();
             } else if (type === OsEventTypeList.LONG_PRESS_EVENT) {
-              const idx = event.listEvent?.currentSelectItemIndex ?? this.lastListIndex;
-              this.actions.onListLongPress(idx);
+              this.actions.onListLongPress();
             }
             return;
           }
@@ -250,10 +272,10 @@ export class GlassesDisplay {
       const frame = this.latest ?? this.defaultFrame();
       const layout = this.buildLayout(frame);
       if (!this.attempted) {
-        this.attempted = true;
         const code = await this.timed(this.bridge.createStartUpPageContainer(CreateStartUpPageContainer.fromJson(layout)));
         this.reportDiag(`startup=${code} mode=${frame.mode}`);
         if (code !== 0) throw new Error(`Startup failed (${code})`);
+        this.attempted = true;
       } else {
         const ok = await this.timed(this.bridge.rebuildPageContainer(RebuildPageContainer.fromJson(layout)));
         this.reportDiag(`reconnect rebuild=${ok} mode=${frame.mode}`);
@@ -307,8 +329,8 @@ export class GlassesDisplay {
       headerLeft: 'DKST-Even-Web-Gateway',
       time: '--:--',
       battery: '--%',
-      listKey: 'init',
       listItems: ['Loading...'],
+      selectedRow: 0,
       visibleLines: 4,
       showImages: true,
       imageScale: 100,
@@ -356,68 +378,129 @@ export class GlassesDisplay {
       const menuSig = (frame.menuItems || []).map((m) => `${m.itemID}:${m.itemName}`).join(',');
       return `reader:${frame.coverOnly ? 'cover' : frame.visibleLines}:${frame.showImages}:${frame.imageScale}:${menuSig}`;
     }
-    return `list:${frame.mode}:${frame.listKey ?? ''}`;
+    const rows = frame.listRows ?? VIRTUAL_LIST_ROWS;
+    const itemsKey = (frame.listItems ?? []).slice(0, rows).join('\u0001');
+    return `vlist:${frame.mode}:${rows}:${frame.selectedRow ?? 0}:${frame.titleBrightness}:${frame.bodyBrightness}:${itemsKey}`;
   }
 
   private buildLayout(frame: GlassesFrame) {
     const header = buildHeaderLayout(frame.headerLeft, frame.time, frame.battery);
 
-    if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu' || frame.mode === 'end_of_list') {
-      const items = (frame.listItems?.length ? frame.listItems : [' '])
-        .slice(0, 20)
-        .map((label) => truncateListItem(label));
-      return {
-        containerTotalNum: 3,
-        textObject: [
+    if (isListMode(frame.mode)) {
+      const rows = frame.listRows ?? VIRTUAL_LIST_ROWS;
+      const items = (frame.listItems ?? []).slice(0, rows);
+      const selectedIdx = items.length > 0 ? Math.max(0, Math.min(items.length - 1, frame.selectedRow ?? 0)) : -1;
+      const selectedBright = frame.titleBrightness;
+      const dimBright = Math.max(1, Math.min(2, frame.bodyBrightness - 1)) as Brightness;
+
+      const textObjects: Record<string, unknown>[] = [];
+      let z = 1;
+
+      textObjects.push(
+        new TextContainerProperty({
+          containerID: 10,
+          containerName: 'gw-head-left',
+          xPosition: header.left.x,
+          yPosition: 0,
+          width: header.left.width,
+          height: HEADER_HEIGHT,
+          paddingLength: 0,
+          borderWidth: 0,
+          content: header.left.content || ' ',
+          textColor: frame.headerBrightness,
+          isEventCapture: 0,
+          zOrderIndex: z++,
+        }).toJson(),
+        new TextContainerProperty({
+          containerID: 11,
+          containerName: 'gw-head-right',
+          xPosition: header.right.x,
+          yPosition: 0,
+          width: header.right.width,
+          height: HEADER_HEIGHT,
+          paddingLength: 0,
+          borderWidth: 0,
+          content: header.right.content || ' ',
+          textColor: frame.headerBrightness,
+          isEventCapture: 0,
+          zOrderIndex: z++,
+        }).toJson(),
+      );
+
+      let cursorY = VLIST_START_Y;
+      if (selectedIdx > 0) {
+        const aboveLines = items
+          .slice(0, selectedIdx)
+          .map((raw) => truncateToWidth(`  ${raw}`, VIEW_WIDTH - 8) || ' ');
+        const h = aboveLines.length * VLIST_LINE_HEIGHT;
+        textObjects.push(
           new TextContainerProperty({
-            containerID: 10,
-            containerName: 'gw-head-left',
-            xPosition: header.left.x,
-            yPosition: 0,
-            width: header.left.width,
-            height: HEADER_HEIGHT,
-            paddingLength: 0,
-            borderWidth: 0,
-            content: header.left.content,
-            textColor: frame.headerBrightness,
-            isEventCapture: 0,
-            zOrderIndex: 2,
-          }).toJson(),
-          new TextContainerProperty({
-            containerID: 11,
-            containerName: 'gw-head-right',
-            xPosition: header.right.x,
-            yPosition: 0,
-            width: header.right.width,
-            height: HEADER_HEIGHT,
-            paddingLength: 0,
-            borderWidth: 0,
-            content: header.right.content,
-            textColor: frame.headerBrightness,
-            isEventCapture: 0,
-            zOrderIndex: 3,
-          }).toJson(),
-        ],
-        listObject: [
-          new ListContainerProperty({
             containerID: 1,
-            containerName: 'gw-list',
+            containerName: 'gw-above',
             xPosition: 0,
-            yPosition: HEADER_HEIGHT + 2,
+            yPosition: cursorY,
             width: VIEW_WIDTH,
-            height: VIEW_HEIGHT - (HEADER_HEIGHT + 2),
-            borderWidth: 0,
+            height: h,
             paddingLength: 0,
-            isEventCapture: 1,
-            zOrderIndex: 1,
-            itemContainer: new ListItemContainerProperty({
-              itemCount: items.length,
-              itemWidth: 0,
-              isItemSelectBorderEn: 1,
-              itemName: items,
-            }),
+            borderWidth: 0,
+            content: aboveLines.join('\n'),
+            textColor: dimBright,
+            isEventCapture: 0,
+            zOrderIndex: z++,
           }).toJson(),
-        ],
+        );
+        cursorY += h;
+      }
+
+      if (selectedIdx >= 0) {
+        const selectedLine = truncateToWidth(`▶ ${items[selectedIdx]}`, VIEW_WIDTH - 8) || ' ';
+        const h = VLIST_LINE_HEIGHT;
+        textObjects.push(
+          new TextContainerProperty({
+            containerID: 2,
+            containerName: 'gw-sel',
+            xPosition: 0,
+            yPosition: cursorY,
+            width: VIEW_WIDTH,
+            height: h,
+            paddingLength: 0,
+            borderWidth: 0,
+            content: selectedLine,
+            textColor: selectedBright,
+            isEventCapture: 0,
+            zOrderIndex: z++,
+          }).toJson(),
+        );
+        cursorY += h;
+      }
+
+      if (selectedIdx >= 0 && selectedIdx < items.length - 1) {
+        const belowLines = items
+          .slice(selectedIdx + 1)
+          .map((raw) => truncateToWidth(`  ${raw}`, VIEW_WIDTH - 8) || ' ');
+        const h = Math.min(VIEW_HEIGHT - cursorY, belowLines.length * VLIST_LINE_HEIGHT);
+        textObjects.push(
+          new TextContainerProperty({
+            containerID: 3,
+            containerName: 'gw-below',
+            xPosition: 0,
+            yPosition: cursorY,
+            width: VIEW_WIDTH,
+            height: h,
+            paddingLength: 0,
+            borderWidth: 0,
+            content: belowLines.join('\n'),
+            textColor: dimBright,
+            isEventCapture: 0,
+            zOrderIndex: z++,
+          }).toJson(),
+        );
+      }
+
+      textObjects.push(createInputSinkContainer(header.inputSinkX, z++));
+      return {
+        containerTotalNum: textObjects.length,
+        textObject: textObjects,
       };
     }
 
@@ -469,9 +552,10 @@ export class GlassesDisplay {
         borderRadius: 4,
         content: title || ' ',
         textColor: frame.titleBrightness,
-        isEventCapture: 1,
+        isEventCapture: 0,
         zOrderIndex: 1,
       }).toJson(),
+      createInputSinkContainer(header.inputSinkX, 6),
     ];
     if (!coverMode) {
       const bodyY = inlineBodyY(frame.showImages, frame.imageScale);
@@ -546,9 +630,6 @@ export class GlassesDisplay {
       this.reportDiag(`rebuild=${ok} mode=${frame.mode} items=${frame.listItems?.length ?? 0}`);
       if (!ok) throw new Error('Layout rebuild failed');
       this.layoutSignature = sig;
-      if (frame.mode === 'sites' || frame.mode === 'articles' || frame.mode === 'ai_menu' || frame.mode === 'end_of_list') {
-        this.lastListIndex = 0;
-      }
       this.syncCacheFromFrame(frame);
     }
 

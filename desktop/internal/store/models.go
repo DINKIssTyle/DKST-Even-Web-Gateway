@@ -9,7 +9,50 @@ const (
 	SiteKindHTMLList        SiteKind = "html_list"
 	SiteKindSinglePage      SiteKind = "single_page"
 	SiteKindWikipediaRandom SiteKind = "wikipedia_random"
+	SiteKindCollection      SiteKind = "collection"
 )
+
+// CollectionReadFilter controls read-status filtering for a smart Collection or article query.
+type CollectionReadFilter string
+
+const (
+	CollectionReadUnread CollectionReadFilter = "unread"
+	CollectionReadRead   CollectionReadFilter = "read"
+	CollectionReadAll    CollectionReadFilter = "all"
+)
+
+// CollectionConfig stores Smart Playlist-style rules for a Collection source.
+type CollectionConfig struct {
+	SiteIDs         []int64              `json:"siteIds"`
+	ReadFilter      CollectionReadFilter `json:"readFilter"`
+	IncludeKeywords string               `json:"includeKeywords,omitempty"`
+	ExcludeKeywords string               `json:"excludeKeywords,omitempty"`
+	MatchAllInclude bool                 `json:"matchAllInclude,omitempty"`
+	MaxAgeHours     int                  `json:"maxAgeHours,omitempty"`
+}
+
+func DefaultCollectionConfig() *CollectionConfig {
+	return &CollectionConfig{
+		SiteIDs:    []int64{},
+		ReadFilter: CollectionReadUnread,
+	}
+}
+
+// ArticleQueryOptions defines unified filtering and search criteria across sites.
+type ArticleQueryOptions struct {
+	SiteIDs                 []int64
+	ReadFilter              CollectionReadFilter
+	IncludeKeywords         string
+	ExcludeKeywords         string
+	MatchAllInclude         bool
+	Query                   string
+	Since                   string
+	Limit                   int
+	Offset                  int
+	EnabledSitesOnly        bool
+	CollectionTitlePrompt   string
+	CollectionContentPrompt string
+}
 
 // RenderMode defines whether a site is fetched with plain HTTP or headless Chrome.
 type RenderMode string
@@ -31,8 +74,9 @@ type Site struct {
 	ContentSelector    string     `json:"contentSelector"`
 	ExcludeKeywords    string     `json:"excludeKeywords"`
 	TitleAIPrompt      string     `json:"titleAiPrompt"`
-	ContentAIPrompt    string     `json:"contentAiPrompt"`
-	RefreshIntervalMin int        `json:"refreshIntervalMin"`
+	ContentAIPrompt    string            `json:"contentAiPrompt"`
+	CollectionConfig   *CollectionConfig `json:"collectionConfig,omitempty"`
+	RefreshIntervalMin int               `json:"refreshIntervalMin"`
 	MaxArticles        int        `json:"maxArticles"`
 	Enabled            bool       `json:"enabled"`
 	SortOrder          int        `json:"sortOrder"`
@@ -68,11 +112,13 @@ type Article struct {
 type ArticleSummary struct {
 	ID           int64  `json:"id"`
 	SiteID       int64  `json:"siteId"`
+	SiteName     string `json:"siteName,omitempty"`
 	Title        string `json:"title"`
 	AITitle      string `json:"aiTitle,omitempty"`
 	URL          string `json:"url"`
 	Author       string `json:"author"`
 	PublishedAt  string `json:"publishedAt"`
+	FetchedAt    string `json:"fetchedAt,omitempty"`
 	Summary      string `json:"summary"`
 	HasImage     bool   `json:"hasImage"`
 	HasContent   bool   `json:"hasContent"`
