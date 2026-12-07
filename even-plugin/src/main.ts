@@ -6,7 +6,17 @@ import { t, type I18nKey } from './i18n.ts';
 import { SettingsStore } from './native-settings.ts';
 import { nativeTimers } from './native-timers.ts';
 import { NavigationState, sliceVisibleList, type ListEntry } from './navigation.ts';
-import { blankImageBytes, coverPhotoGeometry, effectiveVisibleLines, photoGeometry, renderGrayscaleImage } from './render.ts';
+import {
+  blankImageBytes,
+  coverPhotoGeometry,
+  effectiveVisibleLines,
+  photoGeometry,
+  prepareZoomImageSurface,
+  renderGrayscaleImage,
+  sliceZoomTiles,
+  ZOOM_SCROLL_STEP,
+  type ZoomImageSurface,
+} from './render.ts';
 import { DEFAULT_SETTINGS, normalizeServerUrl, sanitizeSettings, type ImageDisplayMode, type Language, type Settings } from './settings.ts';
 import { installInteractionGuards } from './ui-interaction.ts';
 
@@ -40,6 +50,11 @@ let currentPhotoBlob: Blob | null = null;
 let currentPhotoArticleId = '';
 let photoAbortController: AbortController | null = null;
 let photoGeneration = 0;
+let zoomBlob: Blob | null = null;
+let zoomSurface: ZoomImageSurface | null = null;
+let zoomTiles: number[][] = [];
+let zoomAbortController: AbortController | null = null;
+let zoomGeneration = 0;
 let navAbortController: AbortController | null = null;
 let navGeneration = 0;
 let autoTimer: ReturnType<typeof setInterval> | undefined;
@@ -57,6 +72,10 @@ const glasses = new GlassesDisplay(
     onMenuClick: (itemID) => handleMenuClick(itemID),
     onReaderTap: () => handleReaderTap(),
     onReaderScroll: (delta) => handleReaderScroll(delta),
+    onReaderLongPress: () => void openImageZoom(),
+    onZoomTap: () => void handleZoomTap(),
+    onZoomScroll: (delta) => void handleZoomScroll(delta),
+    onZoomClose: () => closeImageZoom(),
     onBackOrExit: () => handleBackOrExit(),
     onPause: () => stopAutoScroll(),
   },
@@ -78,6 +97,7 @@ glasses.onBridgeReady = async (bridge) => {
 glasses.onBeforeExit = async () => {
   stopAutoScroll();
   cancelAIRequest(false);
+  cancelImageZoomState();
   cancelArticlePhoto(true);
   await settingsStore.flush();
 };
@@ -100,6 +120,91 @@ function currentTimeStr(): string {
 
 function batteryStr(): string {
   return typeof batteryLevel === 'number' ? `${batteryLevel}%` : '--%';
+}
+
+function cancelImageZoomState() {
+  zoomGeneration += 1;
+  if (zoomAbortController) {
+    zoomAbortController.abort();
+    zoomAbortController = null;
+  }
+  zoomBlob = null;
+  zoomSurface = null;
+  zoomTiles = [];
+}
+
+async function openImageZoom() {
+  const imageUrl = nav.currentArticle?.imageUrl;
+  if (!imageUrl || !nav.openImageZoom(settings.zoomFitMode)) return;
+  stopAutoScroll();
+  cancelImageZoomState();
+  const gen = zoomGeneration;
+  const controller = new AbortController();
+  zoomAbortController = controller;
+  syncGlasses();
+  syncStatusAndPreview();
+
+  try {
+    let blob: Blob | null = null;
+    try {
+      blob = await api.fetchImageBlob(imageUrl, controller.signal, 576, 1200);
+    } catch {
+      blob = currentPhotoBlob;
+    }
+    if (gen !== zoomGeneration || nav.screen !== 'image_zoom' || !blob) return;
+    zoomBlob = blob;
+    const surface = await prepareZoomImageSurface(blob, settings.imageBrightness, nav.zoomFitMode);
+    if (gen !== zoomGeneration || nav.screen !== 'image_zoom') return;
+    zoomSurface = surface;
+    nav.zoomMaxScrollY = surface.maxScrollY;
+    nav.zoomScrollY = 0;
+    const tiles = await sliceZoomTiles(surface, 0);
+    if (gen !== zoomGeneration || nav.screen !== 'image_zoom') return;
+    zoomTiles = tiles;
+    syncGlasses();
+    syncStatusAndPreview();
+  } catch {
+    if (gen !== zoomGeneration) return;
+    closeImageZoom();
+  } finally {
+    if (zoomAbortController === controller) {
+      zoomAbortController = null;
+    }
+  }
+}
+
+async function handleZoomTap() {
+  if (!zoomBlob || nav.screen !== 'image_zoom') return;
+  const nextFit = nav.toggleImageZoomFit();
+  if (!nextFit) return;
+  const gen = zoomGeneration;
+  const surface = await prepareZoomImageSurface(zoomBlob, settings.imageBrightness, nextFit);
+  if (gen !== zoomGeneration || nav.screen !== 'image_zoom' || nav.zoomFitMode !== nextFit) return;
+  zoomSurface = surface;
+  nav.zoomMaxScrollY = surface.maxScrollY;
+  nav.zoomScrollY = 0;
+  const tiles = await sliceZoomTiles(surface, 0);
+  if (gen !== zoomGeneration || nav.screen !== 'image_zoom' || nav.zoomFitMode !== nextFit) return;
+  zoomTiles = tiles;
+  syncGlasses();
+}
+
+async function handleZoomScroll(delta: -1 | 1) {
+  if (!zoomSurface || !nav.scrollImageZoom(delta, ZOOM_SCROLL_STEP)) return;
+  const gen = zoomGeneration;
+  const targetY = nav.zoomScrollY;
+  const tiles = await sliceZoomTiles(zoomSurface, targetY);
+  if (gen !== zoomGeneration || nav.screen !== 'image_zoom' || nav.zoomScrollY !== targetY) return;
+  zoomTiles = tiles;
+  syncGlasses();
+}
+
+function closeImageZoom() {
+  cancelImageZoomState();
+  if (nav.closeImageZoom()) {
+    syncGlasses();
+    syncStatusAndPreview();
+  }
 }
 
 function cancelArticlePhoto(clearBlob = false) {
@@ -225,7 +330,7 @@ function handleReaderScroll(delta: -1 | 1, forceForeground = false) {
   }
   const adjacent = nav.adjacentArticle(delta);
   if (adjacent) {
-    void openArticle(adjacent.id, false, forceForeground);
+    void openArticle(adjacent.id, false, forceForeground, delta === -1);
   } else if (delta === 1 && nav.isWikipediaRandom() && nav.selectedSite) {
     void openNextRandomWikipedia(nav.selectedSite, false, forceForeground);
   } else if (delta === 1 && !nav.helpMode && nav.selectedSite && nav.openEndOfList()) {
@@ -328,6 +433,9 @@ function handleMenuClick(itemID: number, forceForeground = false) {
     return;
   }
   if (itemID === MENU_ID_ORIGINAL) {
+    if (aiBusy) {
+      cancelAIRequest(false, forceForeground);
+    }
     if (nav.restoreOriginalArticle()) {
       syncGlasses(forceForeground);
       syncStatusAndPreview();
@@ -356,7 +464,9 @@ async function runAIAction(action: string, forceForeground = false) {
   if (!nav.currentArticle || nav.helpMode) return;
   const articleId = nav.currentArticle.id;
   stopAutoScroll();
-  nav.screen = 'reader';
+  if (nav.screen !== 'image_zoom') {
+    nav.screen = 'reader';
+  }
   nav.message = '';
 
   cancelAIRequest(false);
@@ -445,6 +555,13 @@ async function runAIAction(action: string, forceForeground = false) {
 }
 
 function handleBackOrExit(forceForeground = false): boolean {
+  if (nav.screen === 'image_zoom') {
+    cancelImageZoomState();
+    nav.goBack(settings.listLines);
+    syncGlasses(forceForeground);
+    syncStatusAndPreview();
+    return true;
+  }
   stopAutoScroll();
   cancelAIRequest(false);
   cancelNavRequest();
@@ -688,12 +805,12 @@ async function openNextRandomWikipedia(site: GatewaySite, resumeAutoScroll = fal
     }
     nav.openArticle(detail, settings.imageMode === 'cover');
     void api.markRead(detail.id).catch(() => {});
-    void loadArticlePhoto(detail.id, detail.imageUrl);
     if (detail.aiContentPending) {
       void runAIAction('site_content', forceForeground);
     } else if (resumeAutoScroll) {
       startAutoScroll();
     }
+    void loadArticlePhoto(detail.id, detail.imageUrl);
   } catch (err) {
     if (gen !== navGeneration) return;
     const msg = err instanceof Error ? err.message : String(err);
@@ -708,7 +825,7 @@ async function openNextRandomWikipedia(site: GatewaySite, resumeAutoScroll = fal
   }
 }
 
-async function openArticle(articleId: number, resumeAutoScroll = false, forceForeground = false) {
+async function openArticle(articleId: number, resumeAutoScroll = false, forceForeground = false, startAtEnd = false) {
   const { gen, signal } = beginNavRequest();
   cancelAIRequest(false);
   cancelArticlePhoto(true);
@@ -720,19 +837,31 @@ async function openArticle(articleId: number, resumeAutoScroll = false, forceFor
     const activeCollectionId = nav.selectedSite?.kind === 'collection' ? nav.selectedSite.id : undefined;
     const [detail] = await Promise.all([api.getArticle(articleId, signal, activeCollectionId), refreshAIStatus(signal)]);
     if (gen !== navGeneration) return;
-    nav.openArticle(detail, settings.imageMode === 'cover');
+    nav.openArticle(detail, !startAtEnd && settings.imageMode === 'cover');
+    if (startAtEnd) {
+      const hasPhoto = Boolean(detail.imageUrl);
+      const inlineAlways = hasPhoto && settings.imageMode === 'always';
+      const endLines = effectiveVisibleLines(settings.visibleLines, inlineAlways, settings.imageScale);
+      nav.jumpToEnd(endLines);
+      if (nav.lineOffset === 0 && hasPhoto && settings.imageMode === 'firstPage') {
+        const withPhotoLines = effectiveVisibleLines(settings.visibleLines, true, settings.imageScale);
+        if (nav.bodyLines.length > withPhotoLines) {
+          nav.jumpToEnd(withPhotoLines);
+        }
+      }
+    }
     void api.markRead(articleId).catch(() => {});
     const summary = nav.articles.find((a) => a.id === articleId);
     if (summary) {
       summary.isRead = true;
       if (detail.aiContent?.trim()) summary.hasAiContent = true;
     }
-    void loadArticlePhoto(detail.id, detail.imageUrl);
     if (detail.aiContentPending) {
       void runAIAction('site_content', forceForeground);
     } else if (resumeAutoScroll) {
       startAutoScroll();
     }
+    void loadArticlePhoto(detail.id, detail.imageUrl);
   } catch (err) {
     if (gen !== navGeneration) return;
     const msg = err instanceof Error ? err.message : String(err);
@@ -792,6 +921,19 @@ async function loadArticlePhoto(articleId: number, imageUrl: string) {
 }
 
 async function rerenderCurrentPhoto() {
+  if (nav.screen === 'image_zoom' && zoomBlob) {
+    const gen = zoomGeneration;
+    const surface = await prepareZoomImageSurface(zoomBlob, settings.imageBrightness, nav.zoomFitMode);
+    if (gen !== zoomGeneration || nav.screen !== 'image_zoom') return;
+    zoomSurface = surface;
+    nav.zoomMaxScrollY = surface.maxScrollY;
+    nav.zoomScrollY = Math.min(nav.zoomScrollY, surface.maxScrollY);
+    const tiles = await sliceZoomTiles(surface, nav.zoomScrollY);
+    if (gen !== zoomGeneration || nav.screen !== 'image_zoom') return;
+    zoomTiles = tiles;
+    syncGlasses();
+    return;
+  }
   if (settings.imageMode === 'off') {
     cancelArticlePhoto(false);
     nav.showingCover = false;
@@ -940,6 +1082,25 @@ function buildFrame(): GlassesFrame {
     };
   }
 
+  if (nav.screen === 'image_zoom') {
+    return {
+      mode: 'image_zoom',
+      headerLeft: '',
+      time,
+      battery,
+      articleId: String(nav.currentArticle?.id ?? ''),
+      visibleLines: settings.visibleLines,
+      showImages: true,
+      imageScale: settings.imageScale,
+      photo: [],
+      zoomTiles,
+      zoomKey: `${nav.currentArticle?.id ?? ''}:${nav.zoomFitMode}:${nav.zoomScrollY}:${settings.imageBrightness}:${zoomTiles.length}`,
+      headerBrightness: settings.headerBrightness,
+      titleBrightness: settings.titleBrightness,
+      bodyBrightness: settings.bodyBrightness,
+    };
+  }
+
   const showPhoto = readerShowPhoto();
   const coverOnly = settings.imageMode === 'cover' && nav.showingCover && showPhoto;
   const linesCount = currentVisibleLines();
@@ -953,13 +1114,11 @@ function buildFrame(): GlassesFrame {
       : `${aiPrefix}${progress}${autoTag}`;
   const menuItems: GlassesMenuItem[] = [];
   if (!nav.helpMode && aiStatus.enabled) {
-    if (aiBusy) {
-      menuItems.push({ itemID: MENU_ID_STOP_AI, itemName: t(lang, 'aiStop') });
-    } else {
-      menuItems.push({ itemID: MENU_ID_AI, itemName: t(lang, 'aiBtn') });
-      if (nav.aiViewActive) {
-        menuItems.push({ itemID: MENU_ID_ORIGINAL, itemName: t(lang, 'aiOriginal') });
-      }
+    // Keep menu signature stable across AI start/streaming/done so rebuildPageContainer
+    // does not wipe and reload the article photo mid-processing.
+    menuItems.push({ itemID: MENU_ID_AI, itemName: t(lang, 'aiBtn') });
+    if (nav.aiViewActive || aiBusy) {
+      menuItems.push({ itemID: MENU_ID_ORIGINAL, itemName: t(lang, 'aiOriginal') });
     }
   }
   return {
@@ -1162,6 +1321,15 @@ function mountUI() {
           </label>
         </div>
         <div class="row">
+          <label class="field">
+            <span data-i18n="zoomFitMode"></span>
+            <select id="sel-zoom-fit">
+              <option value="width" data-i18n="zoomFitWidth"></option>
+              <option value="height" data-i18n="zoomFitHeight"></option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
           <label class="field"><span data-i18n="brightnessHeader"></span><select id="sel-b-head">${brightnessOptions()}</select></label>
           <label class="field"><span data-i18n="brightnessTitle"></span><select id="sel-b-title">${brightnessOptions()}</select></label>
         </div>
@@ -1255,6 +1423,10 @@ function mountUI() {
     const imageScale = Number((e.target as HTMLSelectElement).value) as ImageScale;
     void persistSettings({ imageScale }).then(() => rerenderCurrentPhoto());
   });
+  root.querySelector('#sel-zoom-fit')?.addEventListener('change', (e) => {
+    const zoomFitMode = (e.target as HTMLSelectElement).value === 'height' ? 'height' : 'width';
+    void persistSettings({ zoomFitMode });
+  });
   root.querySelector('#sel-b-head')?.addEventListener('change', (e) => {
     void persistSettings({ headerBrightness: Number((e.target as HTMLSelectElement).value) as Brightness });
   });
@@ -1315,6 +1487,7 @@ function syncSettingsControls() {
   setVal('inp-auto-sec', String(settings.autoScrollSeconds));
   setVal('sel-show-img', settings.imageMode);
   setVal('sel-img-scale', String(settings.imageScale));
+  setVal('sel-zoom-fit', settings.zoomFitMode);
   setVal('sel-b-head', String(settings.headerBrightness));
   setVal('sel-b-title', String(settings.titleBrightness));
   setVal('sel-b-body', String(settings.bodyBrightness));

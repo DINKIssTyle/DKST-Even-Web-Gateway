@@ -4,6 +4,7 @@ export type Language = 'ko' | 'en' | 'ja' | 'zh';
 export type ScrollUnit = 'page' | 'line';
 export type TapAction = 'autoScroll' | 'nextPage' | 'nextArticle';
 export type ImageDisplayMode = 'cover' | 'firstPage' | 'always' | 'off';
+export type ZoomFitMode = 'width' | 'height';
 
 export interface Settings {
   serverUrl: string;
@@ -15,6 +16,7 @@ export interface Settings {
   tapAction: TapAction;
   autoScrollSeconds: number;
   imageMode: ImageDisplayMode;
+  zoomFitMode: ZoomFitMode;
   showImages: boolean;
   imageScale: ImageScale;
   headerBrightness: Brightness;
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tapAction: 'autoScroll',
   autoScrollSeconds: 4,
   imageMode: 'cover',
+  zoomFitMode: 'width',
   showImages: true,
   imageScale: 100,
   headerBrightness: 4,
@@ -75,6 +78,7 @@ export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Set
     tapAction,
     autoScrollSeconds,
     imageMode,
+    zoomFitMode: s.zoomFitMode === 'height' ? 'height' : 'width',
     showImages: imageMode !== 'off',
     imageScale: clampImageScale(s.imageScale, 100),
     headerBrightness: clampBrightness(s.headerBrightness, 4),

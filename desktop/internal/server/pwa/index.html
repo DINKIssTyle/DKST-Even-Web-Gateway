@@ -82,12 +82,40 @@
           </svg>
         </button>
 
-        <div class="topbar-title-wrap">
+        <div id="topbar-title-wrap" class="topbar-title-wrap">
           <h1 id="topbar-title" class="topbar-title">DKST Even Web Gateway</h1>
           <span id="topbar-subtitle" class="topbar-subtitle hidden"></span>
         </div>
 
-        <div class="topbar-actions">
+        <div id="topbar-search" class="topbar-search-wrap hidden">
+          <svg class="topbar-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input
+            id="input-search"
+            type="search"
+            enterkeyhint="search"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            aria-label="Search articles"
+          >
+          <button id="btn-search-clear" type="button" class="search-clear-btn hidden" aria-label="Clear">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <div id="topbar-actions" class="topbar-actions">
+          <button id="btn-search" type="button" class="icon-btn" aria-label="Search">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+          </button>
           <button id="btn-refresh" type="button" class="icon-btn" aria-label="Refresh">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
@@ -136,6 +164,18 @@
       <section id="view-articles" class="view-pane hidden">
         <div id="articles-list" class="article-list" role="list"></div>
         <div id="articles-empty" class="empty-state hidden"></div>
+      </section>
+
+      <!-- Search View -->
+      <section id="view-search" class="view-pane hidden" aria-label="Search">
+        <div id="search-filters" class="filter-chips" role="toolbar" aria-label="Search filters"></div>
+        <div id="search-recent" class="recent-section hidden"></div>
+        <div id="search-status" class="search-status hidden" role="status" aria-live="polite"></div>
+        <div id="search-results" class="article-list" role="list"></div>
+        <div id="search-empty" class="empty-state hidden"></div>
+        <div id="search-more-wrap" class="search-more-wrap hidden">
+          <button id="btn-search-more" type="button" class="btn btn-ghost btn-block"></button>
+        </div>
       </section>
 
       <!-- Level 3: Reader -->

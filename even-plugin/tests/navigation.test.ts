@@ -443,3 +443,113 @@ test('sites list wraps around from first item to last item on scroll up and back
   assert.equal(nav.scrollList(1, total), true);
   assert.equal(nav.siteIndex, 0);
 });
+
+test('jumpToEnd lands on the last page without cover and scrolls smoothly back up to cover', () => {
+  const nav = new NavigationState();
+  nav.openArticle(
+    {
+      id: 40,
+      siteId: 1,
+      title: 'Multi-page Article',
+      url: 'https://example.com/40',
+      author: '',
+      publishedAt: '',
+      summary: '',
+      contentText: Array.from({ length: 12 }, (_, i) => `Line ${i + 1}`).join('\n'),
+      imageUrl: 'https://example.com/photo.jpg',
+      isRead: true,
+    },
+    false,
+  );
+  assert.equal(nav.bodyLines.length, 12);
+
+  nav.jumpToEnd(4);
+  assert.equal(nav.showingCover, false);
+  assert.equal(nav.lineOffset, 8);
+  assert.equal(nav.readerProgress(4, true), '4/4');
+
+  // Scroll up from last page -> 3/4 -> 2/4 -> 1/4 (cover)
+  assert.equal(nav.scrollReader(-1, 4, 'page', true), true);
+  assert.equal(nav.lineOffset, 4);
+  assert.equal(nav.scrollReader(-1, 4, 'page', true), true);
+  assert.equal(nav.lineOffset, 0);
+  assert.equal(nav.showingCover, false);
+  assert.equal(nav.scrollReader(-1, 4, 'page', true), true);
+  assert.equal(nav.showingCover, true);
+  assert.equal(nav.readerProgress(4, true), '1/4');
+});
+
+test('image_zoom opens only for articles with imageUrl, clamps vertical scroll, and preserves reader position on close', () => {
+  const nav = new NavigationState();
+  nav.openArticle(
+    {
+      id: 41,
+      siteId: 1,
+      title: 'No Photo Article',
+      url: 'https://example.com/41',
+      author: '',
+      publishedAt: '',
+      summary: '',
+      contentText: 'Plain text only.',
+      imageUrl: '',
+      isRead: false,
+    },
+    false,
+  );
+  assert.equal(nav.openImageZoom(), false);
+
+  nav.openArticle(
+    {
+      id: 42,
+      siteId: 1,
+      title: 'Photo Article',
+      url: 'https://example.com/42',
+      author: '',
+      publishedAt: '',
+      summary: '',
+      contentText: Array.from({ length: 12 }, (_, i) => `Line ${i + 1}`).join('\n'),
+      imageUrl: 'https://example.com/tall.jpg',
+      isRead: false,
+    },
+    false,
+  );
+  nav.scrollReader(1, 4, 'page', false);
+  assert.equal(nav.lineOffset, 4);
+
+  assert.equal(nav.openImageZoom(), true);
+  assert.equal(nav.screen, 'image_zoom');
+  assert.equal(nav.zoomFitMode, 'width');
+  nav.zoomMaxScrollY = 288;
+
+  assert.equal(nav.scrollImageZoom(-1, 144), false);
+  assert.equal(nav.scrollImageZoom(1, 144), true);
+  assert.equal(nav.zoomScrollY, 144);
+  assert.equal(nav.toggleImageZoomFit(), 'height');
+  assert.equal(nav.zoomFitMode, 'height');
+  assert.equal(nav.zoomScrollY, 0);
+  assert.equal(nav.toggleImageZoomFit(), 'width');
+  assert.equal(nav.zoomFitMode, 'width');
+  assert.equal(nav.scrollImageZoom(1, 144), true);
+  assert.equal(nav.scrollImageZoom(1, 144), true);
+  assert.equal(nav.zoomScrollY, 288);
+  assert.equal(nav.scrollImageZoom(1, 144), false);
+
+  // Closing returns to reader at exact previous lineOffset
+  assert.equal(nav.closeImageZoom(), true);
+  assert.equal(nav.screen, 'reader');
+  assert.equal(nav.lineOffset, 4);
+
+  // Double-tap goBack also closes image_zoom back to reader
+  assert.equal(nav.openImageZoom(), true);
+  assert.equal(nav.goBack(), true);
+  assert.equal(nav.screen, 'reader');
+  assert.equal(nav.lineOffset, 4);
+
+  // AI streaming updates arriving while in image_zoom must NOT kick user back to reader
+  assert.equal(nav.openImageZoom(), true);
+  nav.applyAIResult('AI', '사진 기사', '번역된 본문입니다.', false, true);
+  assert.equal(nav.screen, 'image_zoom');
+  assert.equal(nav.closeImageZoom(), true);
+  assert.equal(nav.screen, 'reader');
+  assert.equal(nav.readerBodyText(4), '번역된 본문입니다.');
+});

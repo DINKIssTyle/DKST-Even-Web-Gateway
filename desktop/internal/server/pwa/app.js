@@ -4,6 +4,9 @@
   const STORAGE_TOKEN_KEY = "dkst_pwa_api_token";
   const STORAGE_THEME_KEY = "dkst_pwa_theme";
   const STORAGE_FONT_KEY = "dkst_pwa_font_size";
+  const STORAGE_RECENT_SEARCH_KEY = "dkst_pwa_recent_searches";
+  const SEARCH_PAGE_LIMIT = 20;
+  const MAX_RECENT_SEARCHES = 8;
 
   function detectLang() {
     const raw = (navigator.language || "en").toLowerCase();
@@ -44,6 +47,24 @@
       nextRandom: "다음 랜덤 →",
       backToList: "목록",
       backToSites: "사이트",
+      backToSearch: "검색",
+      searchTitle: "검색",
+      searchPlaceholder: "전체 기사 검색...",
+      searchInSitePlaceholder: (name) => `${name} 내 검색...`,
+      searchAllSites: "전체",
+      searchUnreadOnly: "안 읽음만",
+      searchAnyTime: "전체 기간",
+      search24h: "24시간",
+      search7d: "7일",
+      search30d: "30일",
+      searchRecent: "최근 검색어",
+      searchClearAll: "전체 삭제",
+      searchHint: "제목, 요약, 본문에서 키워드를 검색하세요.",
+      searching: "검색 중...",
+      searchTotalCount: (total) => `총 ${total}건`,
+      searchNoResults: "검색 결과가 없습니다.",
+      searchLoadMore: (remaining) => `더 보기 (${remaining}건 남음)`,
+      searchLoadingMore: "불러오는 중...",
       wikiRandomSubtitle: "위키백과 랜덤 문서",
       noContent: "본문 내용이 없습니다.",
       aiSheetTitle: "AI 작업",
@@ -67,7 +88,7 @@
       fontSizeLabel: "글자 크기",
       gesturesLabel: "제스처 및 단축키",
       gestureHints:
-        "• 목록: 아래로 당겨 새로고침, 왼쪽 가장자리 스와이프로 뒤로\n• 리더: 좌/우 스와이프(이전/다음 글), 왼쪽 가장자리 스와이프 또는 두 번 탭(목록으로)\n• 키보드: ←/→(이동), Esc(뒤로), A(AI), R(새로고침)",
+        "• 목록: 아래로 당겨 새로고침, 왼쪽 가장자리 스와이프로 뒤로\n• 리더: 좌/우 스와이프(이전/다음 글), 왼쪽 가장자리 스와이프 또는 두 번 탭(목록으로)\n• 키보드: / 또는 ⌘K(검색), ←/→(이동), Esc(뒤로), A(AI), R(새로고침)",
       logout: "로그아웃",
       loggedOut: "로그아웃되었습니다.",
       firstArticle: "첫 번째 기사입니다.",
@@ -101,6 +122,24 @@
       nextRandom: "Next Random →",
       backToList: "List",
       backToSites: "Sites",
+      backToSearch: "Search",
+      searchTitle: "Search",
+      searchPlaceholder: "Search all articles...",
+      searchInSitePlaceholder: (name) => `Search in ${name}...`,
+      searchAllSites: "All",
+      searchUnreadOnly: "Unread only",
+      searchAnyTime: "Any time",
+      search24h: "24h",
+      search7d: "7d",
+      search30d: "30d",
+      searchRecent: "Recent searches",
+      searchClearAll: "Clear all",
+      searchHint: "Search keywords across titles, summaries, and content.",
+      searching: "Searching...",
+      searchTotalCount: (total) => `${total} results`,
+      searchNoResults: "No matching articles found.",
+      searchLoadMore: (remaining) => `Load more (${remaining} left)`,
+      searchLoadingMore: "Loading...",
       wikiRandomSubtitle: "Wikipedia Random",
       noContent: "No content available.",
       aiSheetTitle: "AI Actions",
@@ -124,7 +163,7 @@
       fontSizeLabel: "Font Size",
       gesturesLabel: "Gestures & Shortcuts",
       gestureHints:
-        "• Lists: Pull down to refresh, swipe right from left edge to go back\n• Reader: Swipe left/right (next/prev), left-edge swipe or double-tap (back to list)\n• Keyboard: ←/→ (prev/next), Esc (back), A (AI), R (refresh)",
+        "• Lists: Pull down to refresh, swipe right from left edge to go back\n• Reader: Swipe left/right (next/prev), left-edge swipe or double-tap (back to list)\n• Keyboard: / or ⌘K (search), ←/→ (prev/next), Esc (back), A (AI), R (refresh)",
       logout: "Logout",
       loggedOut: "Logged out.",
       firstArticle: "Already at the first article.",
@@ -143,12 +182,31 @@
     token: "",
     theme: "auto",
     fontSize: "md",
-    view: "sites", // "sites" | "articles" | "reader"
+    view: "sites", // "sites" | "articles" | "search" | "reader"
+    readerOrigin: "articles", // "articles" | "search"
+    searchOrigin: "sites", // "sites" | "articles"
     sites: [],
     currentSite: null,
     articles: [],
     currentArticleIndex: -1,
     currentArticle: null,
+    search: {
+      query: "",
+      contextSiteId: null,
+      contextSiteName: "",
+      scopeSiteId: null,
+      unreadOnly: false,
+      since: "",
+      results: [],
+      total: 0,
+      loading: false,
+      loadingMore: false,
+      hasSearched: false,
+      controller: null,
+      debounceTimer: null,
+      composing: false,
+      recent: [],
+    },
     viewingAI: {
       active: false,
       label: "",
@@ -166,6 +224,7 @@
     scrollPositions: {
       sites: 0,
       articles: 0,
+      search: 0,
     },
     refreshing: false,
     openSheet: null, // null | "ai" | "settings"
@@ -193,8 +252,14 @@
 
     appShell: $("app-shell"),
     btnBack: $("btn-back"),
+    topbarTitleWrap: $("topbar-title-wrap"),
     topbarTitle: $("topbar-title"),
     topbarSubtitle: $("topbar-subtitle"),
+    topbarSearch: $("topbar-search"),
+    inputSearch: $("input-search"),
+    btnSearchClear: $("btn-search-clear"),
+    topbarActions: $("topbar-actions"),
+    btnSearch: $("btn-search"),
     btnRefresh: $("btn-refresh"),
     btnReaderAI: $("btn-reader-ai"),
     btnOpenOriginal: $("btn-open-original"),
@@ -213,6 +278,15 @@
     viewArticles: $("view-articles"),
     articlesList: $("articles-list"),
     articlesEmpty: $("articles-empty"),
+
+    viewSearch: $("view-search"),
+    searchFilters: $("search-filters"),
+    searchRecent: $("search-recent"),
+    searchStatus: $("search-status"),
+    searchResults: $("search-results"),
+    searchEmpty: $("search-empty"),
+    searchMoreWrap: $("search-more-wrap"),
+    btnSearchMore: $("btn-search-more"),
 
     viewReader: $("view-reader"),
     aiStreamBanner: $("ai-stream-banner"),
@@ -415,6 +489,7 @@
 
   function handleUnauthorized() {
     abortAIStream();
+    abortSearchRequest();
     closeSheets();
     showLoginScreen(t("invalidToken"));
   }
@@ -459,6 +534,8 @@
       state.scrollPositions.sites = el.mainScroll.scrollTop;
     } else if (state.view === "articles") {
       state.scrollPositions.articles = el.mainScroll.scrollTop;
+    } else if (state.view === "search") {
+      state.scrollPositions.search = el.mainScroll.scrollTop;
     }
 
     if (state.view === "reader" && viewName !== "reader") {
@@ -466,12 +543,19 @@
     }
 
     state.view = viewName;
+    const isSearch = viewName === "search";
     el.viewSites.classList.toggle("hidden", viewName !== "sites");
     el.viewArticles.classList.toggle("hidden", viewName !== "articles");
+    el.viewSearch.classList.toggle("hidden", !isSearch);
     el.viewReader.classList.toggle("hidden", viewName !== "reader");
 
+    el.topbarTitleWrap.classList.toggle("hidden", isSearch);
+    el.topbarSearch.classList.toggle("hidden", !isSearch);
+    el.topbarActions.classList.toggle("hidden", isSearch);
+
     el.btnBack.classList.toggle("hidden", viewName === "sites");
-    el.btnRefresh.classList.toggle("hidden", viewName === "reader");
+    el.btnSearch.classList.toggle("hidden", viewName !== "sites" && viewName !== "articles");
+    el.btnRefresh.classList.toggle("hidden", viewName === "reader" || isSearch);
     el.btnReaderAI.classList.toggle("hidden", viewName !== "reader");
     el.readerFooter.classList.toggle("hidden", viewName !== "reader");
     el.readingProgress.classList.toggle("hidden", viewName !== "reader");
@@ -494,6 +578,8 @@
       el.mainScroll.scrollTop = state.scrollPositions.sites || 0;
     } else if (viewName === "articles") {
       el.mainScroll.scrollTop = state.scrollPositions.articles || 0;
+    } else if (isSearch) {
+      el.mainScroll.scrollTop = state.scrollPositions.search || 0;
     } else {
       el.mainScroll.scrollTop = 0;
       updateReadingProgress();
@@ -502,6 +588,16 @@
 
   function isWikipediaRandomSite(site) {
     return Boolean(site && site.kind === "wikipedia_random");
+  }
+
+  function getActiveArticleList() {
+    return state.readerOrigin === "search" ? state.search.results : state.articles;
+  }
+
+  function getSiteNameById(siteId) {
+    if (!siteId) return "";
+    const found = state.sites.find((s) => s.id === siteId);
+    return found ? found.name || "" : "";
   }
 
   function updateTopbarTitle() {
@@ -519,18 +615,28 @@
       );
       el.topbarSubtitle.classList.remove("hidden");
     } else if (state.view === "reader") {
-      el.topbarTitle.textContent = state.currentSite
-        ? state.currentSite.name
-        : t("appName");
-      if (isWikipediaRandomSite(state.currentSite)) {
+      const fromSearch = state.readerOrigin === "search";
+      const activeList = getActiveArticleList();
+      if (fromSearch) {
+        const siteName =
+          state.currentArticle && state.currentArticle.siteId
+            ? getSiteNameById(state.currentArticle.siteId)
+            : "";
+        el.topbarTitle.textContent = siteName || t("searchTitle");
+      } else {
+        el.topbarTitle.textContent = state.currentSite
+          ? state.currentSite.name
+          : t("appName");
+      }
+      if (!fromSearch && isWikipediaRandomSite(state.currentSite)) {
         if (state.currentArticleIndex >= 0) {
           el.topbarSubtitle.textContent = `#${state.currentArticleIndex + 1}`;
           el.topbarSubtitle.classList.remove("hidden");
         } else {
           el.topbarSubtitle.classList.add("hidden");
         }
-      } else if (state.currentArticleIndex >= 0 && state.articles.length > 0) {
-        el.topbarSubtitle.textContent = `${state.currentArticleIndex + 1} / ${state.articles.length}`;
+      } else if (state.currentArticleIndex >= 0 && activeList.length > 0) {
+        el.topbarSubtitle.textContent = `${state.currentArticleIndex + 1} / ${activeList.length}`;
         el.topbarSubtitle.classList.remove("hidden");
       } else {
         el.topbarSubtitle.classList.add("hidden");
@@ -631,6 +737,7 @@
 
   function handleLogout() {
     abortAIStream();
+    abortSearchRequest();
     closeSheets();
     storageRemove(STORAGE_TOKEN_KEY);
     state.token = "";
@@ -639,6 +746,11 @@
     state.currentSite = null;
     state.currentArticle = null;
     state.currentArticleIndex = -1;
+    state.readerOrigin = "articles";
+    state.search.query = "";
+    state.search.results = [];
+    state.search.total = 0;
+    state.search.hasSearched = false;
     showLoginScreen("");
     showToast(t("loggedOut"));
   }
@@ -795,6 +907,7 @@
     closeSheets();
 
     const loadSeq = ++state.articleLoadSeq;
+    state.readerOrigin = "articles";
     state.viewingAI = { active: false, label: "", title: "", text: "" };
     state.currentArticle = {
       id: 0,
@@ -944,7 +1057,7 @@
       item.type = "button";
       item.className = "article-item" + (article.isRead ? " is-read" : "");
       item.setAttribute("role", "listitem");
-      item.addEventListener("click", () => openArticleByIndex(idx));
+      item.addEventListener("click", () => openArticleByIndex(idx, "articles"));
 
       const top = document.createElement("div");
       top.className = "article-top";
@@ -1003,15 +1116,532 @@
     el.articlesList.appendChild(frag);
   }
 
+  // --- Search ---
+
+  function loadRecentSearches() {
+    try {
+      const raw = storageGet(STORAGE_RECENT_SEARCH_KEY, "[]");
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        state.search.recent = parsed
+          .filter((item) => typeof item === "string" && item.trim().length > 0)
+          .slice(0, MAX_RECENT_SEARCHES);
+      }
+    } catch (_) {
+      state.search.recent = [];
+    }
+  }
+
+  function persistRecentSearches() {
+    storageSet(STORAGE_RECENT_SEARCH_KEY, JSON.stringify(state.search.recent));
+  }
+
+  function saveRecentSearch(query) {
+    const trimmed = (query || "").trim();
+    if (!trimmed) return;
+    const filtered = state.search.recent.filter(
+      (item) => item.toLowerCase() !== trimmed.toLowerCase()
+    );
+    state.search.recent = [trimmed, ...filtered].slice(0, MAX_RECENT_SEARCHES);
+    persistRecentSearches();
+  }
+
+  function removeRecentSearch(query) {
+    state.search.recent = state.search.recent.filter((item) => item !== query);
+    persistRecentSearches();
+    renderRecentSearches();
+  }
+
+  function clearRecentSearches() {
+    state.search.recent = [];
+    persistRecentSearches();
+    renderRecentSearches();
+  }
+
+  function abortSearchRequest() {
+    if (state.search.debounceTimer) {
+      clearTimeout(state.search.debounceTimer);
+      state.search.debounceTimer = null;
+    }
+    if (state.search.controller) {
+      try {
+        state.search.controller.abort();
+      } catch (_) {}
+      state.search.controller = null;
+    }
+    state.search.loading = false;
+    state.search.loadingMore = false;
+  }
+
+  function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function appendHighlightedText(parent, text, query) {
+    const content = text || "";
+    const terms = Array.from(
+      new Set(
+        (query || "")
+          .trim()
+          .split(/\s+/)
+          .filter((w) => w.length > 0)
+      )
+    )
+      .slice(0, 8)
+      .sort((a, b) => b.length - a.length);
+
+    if (!terms.length || !content) {
+      parent.textContent = content;
+      return;
+    }
+
+    const regex = new RegExp(`(${terms.map(escapeRegExp).join("|")})`, "gi");
+    let lastIndex = 0;
+    let match;
+    while ((match = regex.exec(content)) !== null) {
+      if (match.index > lastIndex) {
+        parent.appendChild(document.createTextNode(content.slice(lastIndex, match.index)));
+      }
+      const mark = document.createElement("mark");
+      mark.className = "search-highlight";
+      mark.textContent = match[0];
+      parent.appendChild(mark);
+      lastIndex = regex.lastIndex;
+      if (match[0].length === 0) {
+        regex.lastIndex += 1;
+      }
+    }
+    if (lastIndex < content.length) {
+      parent.appendChild(document.createTextNode(content.slice(lastIndex)));
+    }
+  }
+
+  function updateSearchInputPlaceholder() {
+    if (state.search.scopeSiteId && state.search.contextSiteName) {
+      el.inputSearch.placeholder = t("searchInSitePlaceholder", state.search.contextSiteName);
+    } else {
+      el.inputSearch.placeholder = t("searchPlaceholder");
+    }
+  }
+
+  function openSearchView() {
+    closeSheets();
+    if (state.view === "search") {
+      try {
+        el.inputSearch.focus();
+        el.inputSearch.select();
+      } catch (_) {}
+      return;
+    }
+
+    abortSearchRequest();
+    state.searchOrigin = state.view === "articles" ? "articles" : "sites";
+
+    const canScopeToSite =
+      state.view === "articles" &&
+      state.currentSite &&
+      state.currentSite.kind !== "collection" &&
+      !isWikipediaRandomSite(state.currentSite);
+
+    state.search.contextSiteId = canScopeToSite ? state.currentSite.id : null;
+    state.search.contextSiteName = canScopeToSite ? state.currentSite.name || "" : "";
+    state.search.scopeSiteId = canScopeToSite ? state.currentSite.id : null;
+    state.search.query = "";
+    state.search.results = [];
+    state.search.total = 0;
+    state.search.hasSearched = false;
+    state.scrollPositions.search = 0;
+
+    el.inputSearch.value = "";
+    el.btnSearchClear.classList.add("hidden");
+    updateSearchInputPlaceholder();
+
+    renderSearchFilters();
+    renderRecentSearches();
+    renderSearchResults();
+    setView("search");
+
+    setTimeout(() => {
+      try {
+        el.inputSearch.focus();
+      } catch (_) {}
+    }, 30);
+  }
+
+  function renderSearchFilters() {
+    el.searchFilters.textContent = "";
+    const frag = document.createDocumentFragment();
+
+    const addChip = (label, isActive, onClick) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip" + (isActive ? " active" : "");
+      btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+      btn.textContent = label;
+      btn.addEventListener("click", onClick);
+      frag.appendChild(btn);
+    };
+
+    const addDivider = () => {
+      const div = document.createElement("span");
+      div.className = "chip-divider";
+      div.setAttribute("aria-hidden", "true");
+      frag.appendChild(div);
+    };
+
+    if (state.search.contextSiteId) {
+      addChip(state.search.contextSiteName, state.search.scopeSiteId === state.search.contextSiteId, () => {
+        if (state.search.scopeSiteId === state.search.contextSiteId) return;
+        state.search.scopeSiteId = state.search.contextSiteId;
+        updateSearchInputPlaceholder();
+        renderSearchFilters();
+        if (state.search.query.trim()) runSearch(false);
+      });
+      addChip(t("searchAllSites"), state.search.scopeSiteId === null, () => {
+        if (state.search.scopeSiteId === null) return;
+        state.search.scopeSiteId = null;
+        updateSearchInputPlaceholder();
+        renderSearchFilters();
+        if (state.search.query.trim()) runSearch(false);
+      });
+      addDivider();
+    }
+
+    addChip(t("searchUnreadOnly"), state.search.unreadOnly, () => {
+      state.search.unreadOnly = !state.search.unreadOnly;
+      renderSearchFilters();
+      if (state.search.query.trim()) runSearch(false);
+    });
+
+    addDivider();
+
+    const timeOptions = [
+      { value: "", label: t("searchAnyTime") },
+      { value: "24h", label: t("search24h") },
+      { value: "7d", label: t("search7d") },
+      { value: "30d", label: t("search30d") },
+    ];
+    for (const opt of timeOptions) {
+      addChip(opt.label, state.search.since === opt.value, () => {
+        if (state.search.since === opt.value) return;
+        state.search.since = opt.value;
+        renderSearchFilters();
+        if (state.search.query.trim()) runSearch(false);
+      });
+    }
+
+    el.searchFilters.appendChild(frag);
+  }
+
+  function renderRecentSearches() {
+    el.searchRecent.textContent = "";
+    const showRecent = !state.search.query.trim() && state.search.recent.length > 0;
+    el.searchRecent.classList.toggle("hidden", !showRecent);
+    if (!showRecent) return;
+
+    const header = document.createElement("div");
+    header.className = "recent-header";
+
+    const title = document.createElement("span");
+    title.className = "recent-title";
+    title.textContent = t("searchRecent");
+    header.appendChild(title);
+
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "recent-clear-all";
+    clearBtn.textContent = t("searchClearAll");
+    clearBtn.addEventListener("click", clearRecentSearches);
+    header.appendChild(clearBtn);
+
+    const chips = document.createElement("div");
+    chips.className = "recent-chips";
+
+    for (const item of state.search.recent) {
+      const wrap = document.createElement("span");
+      wrap.className = "recent-chip";
+
+      const queryBtn = document.createElement("button");
+      queryBtn.type = "button";
+      queryBtn.className = "recent-chip-btn";
+      queryBtn.textContent = item;
+      queryBtn.addEventListener("click", () => {
+        el.inputSearch.value = item;
+        state.search.query = item;
+        el.btnSearchClear.classList.remove("hidden");
+        renderRecentSearches();
+        runSearch(false);
+      });
+      wrap.appendChild(queryBtn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "recent-chip-remove";
+      delBtn.setAttribute("aria-label", `Remove ${item}`);
+      delBtn.textContent = "×";
+      delBtn.addEventListener("click", () => removeRecentSearch(item));
+      wrap.appendChild(delBtn);
+
+      chips.appendChild(wrap);
+    }
+
+    el.searchRecent.appendChild(header);
+    el.searchRecent.appendChild(chips);
+  }
+
+  function scheduleSearch(immediate = false) {
+    if (state.search.debounceTimer) {
+      clearTimeout(state.search.debounceTimer);
+      state.search.debounceTimer = null;
+    }
+
+    const q = el.inputSearch.value.trim();
+    state.search.query = q;
+    el.btnSearchClear.classList.toggle("hidden", el.inputSearch.value.length === 0);
+
+    if (!q) {
+      abortSearchRequest();
+      state.search.results = [];
+      state.search.total = 0;
+      state.search.hasSearched = false;
+      renderRecentSearches();
+      renderSearchResults();
+      return;
+    }
+
+    renderRecentSearches();
+    if (immediate) {
+      runSearch(false);
+    } else {
+      state.search.debounceTimer = setTimeout(() => {
+        state.search.debounceTimer = null;
+        runSearch(false);
+      }, 250);
+    }
+  }
+
+  async function runSearch(append = false) {
+    const q = state.search.query.trim();
+    if (!q) return;
+
+    if (!append) {
+      abortSearchRequest();
+      state.search.loading = true;
+      state.search.loadingMore = false;
+    } else {
+      if (state.search.loading || state.search.loadingMore) return;
+      state.search.loadingMore = true;
+    }
+
+    const controller = new AbortController();
+    state.search.controller = controller;
+    renderSearchStatus();
+    renderSearchMoreButton();
+
+    const offset = append ? state.search.results.length : 0;
+    const params = new URLSearchParams({
+      q,
+      limit: String(SEARCH_PAGE_LIMIT),
+      offset: String(offset),
+    });
+    if (state.search.scopeSiteId) {
+      params.set("sites", String(state.search.scopeSiteId));
+    }
+    if (state.search.unreadOnly) {
+      params.set("read", "unread");
+    }
+    if (state.search.since) {
+      params.set("since", state.search.since);
+    }
+
+    try {
+      const data = await apiRequest(`/api/articles/search?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      if (state.search.controller !== controller) return;
+
+      const batch = Array.isArray(data.articles) ? data.articles : [];
+      state.search.total = typeof data.total === "number" ? data.total : batch.length;
+      state.search.results = append ? state.search.results.concat(batch) : batch;
+      state.search.hasSearched = true;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      if (err && err.status !== 401) {
+        showToast(err.message || t("networkError"));
+      }
+    } finally {
+      if (state.search.controller === controller) {
+        state.search.controller = null;
+        state.search.loading = false;
+        state.search.loadingMore = false;
+        renderSearchResults();
+      }
+    }
+  }
+
+  function renderSearchStatus() {
+    el.searchStatus.textContent = "";
+    if (!state.search.query.trim()) {
+      el.searchStatus.classList.add("hidden");
+      return;
+    }
+    if (state.search.loading) {
+      el.searchStatus.classList.remove("hidden");
+      const sp = document.createElement("span");
+      sp.className = "mini-spinner";
+      sp.setAttribute("aria-hidden", "true");
+      el.searchStatus.appendChild(sp);
+      el.searchStatus.appendChild(document.createTextNode(t("searching")));
+      return;
+    }
+    if (state.search.hasSearched) {
+      el.searchStatus.classList.remove("hidden");
+      el.searchStatus.textContent = t("searchTotalCount", state.search.total);
+      return;
+    }
+    el.searchStatus.classList.add("hidden");
+  }
+
+  function renderSearchMoreButton() {
+    const remaining = Math.max(0, state.search.total - state.search.results.length);
+    const showMore =
+      state.search.hasSearched &&
+      !state.search.loading &&
+      state.search.results.length > 0 &&
+      remaining > 0;
+    el.searchMoreWrap.classList.toggle("hidden", !showMore);
+    if (showMore) {
+      el.btnSearchMore.disabled = state.search.loadingMore;
+      el.btnSearchMore.textContent = state.search.loadingMore
+        ? t("searchLoadingMore")
+        : t("searchLoadMore", remaining);
+    }
+  }
+
+  function renderSearchResults() {
+    renderSearchStatus();
+    el.searchResults.textContent = "";
+
+    const q = state.search.query.trim();
+    if (!q) {
+      el.searchMoreWrap.classList.add("hidden");
+      if (state.search.recent.length === 0) {
+        el.searchEmpty.textContent = t("searchHint");
+        el.searchEmpty.classList.remove("hidden");
+      } else {
+        el.searchEmpty.classList.add("hidden");
+      }
+      return;
+    }
+
+    if (state.search.loading && state.search.results.length === 0) {
+      el.searchEmpty.classList.add("hidden");
+      el.searchMoreWrap.classList.add("hidden");
+      return;
+    }
+
+    if (!state.search.results.length) {
+      el.searchEmpty.textContent = t("searchNoResults");
+      el.searchEmpty.classList.remove("hidden");
+      el.searchMoreWrap.classList.add("hidden");
+      return;
+    }
+
+    el.searchEmpty.classList.add("hidden");
+    const frag = document.createDocumentFragment();
+    const showSiteBadge = !state.search.scopeSiteId;
+
+    state.search.results.forEach((article, idx) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "article-item" + (article.isRead ? " is-read" : "");
+      item.setAttribute("role", "listitem");
+      item.addEventListener("click", () => {
+        saveRecentSearch(q);
+        openArticleByIndex(idx, "search");
+      });
+
+      const top = document.createElement("div");
+      top.className = "article-top";
+
+      const dot = document.createElement("span");
+      dot.className = "read-dot";
+      dot.setAttribute("aria-hidden", "true");
+      top.appendChild(dot);
+
+      const title = document.createElement("span");
+      title.className = "article-title";
+      appendHighlightedText(title, article.aiTitle || article.title || "(Untitled)", q);
+      top.appendChild(title);
+      item.appendChild(top);
+
+      if (article.summary) {
+        const sum = document.createElement("p");
+        sum.className = "article-summary";
+        appendHighlightedText(sum, article.summary, q);
+        item.appendChild(sum);
+      }
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "article-meta-row";
+
+      if (showSiteBadge && article.siteId) {
+        const siteName = getSiteNameById(article.siteId);
+        if (siteName) {
+          const siteBadge = document.createElement("span");
+          siteBadge.className = "tag tag-site";
+          siteBadge.textContent = siteName;
+          metaRow.appendChild(siteBadge);
+        }
+      }
+
+      if (article.aiTitle || article.hasAiContent) {
+        const aiBadge = document.createElement("span");
+        aiBadge.className = "tag tag-ai";
+        aiBadge.textContent = `[${t("aiBadge")}]`;
+        metaRow.appendChild(aiBadge);
+      }
+
+      if (article.hasImage) {
+        const imgBadge = document.createElement("span");
+        imgBadge.className = "tag tag-img";
+        imgBadge.textContent = "IMG";
+        metaRow.appendChild(imgBadge);
+      }
+
+      if (article.publishedAt) {
+        const dt = document.createElement("span");
+        dt.textContent = formatDate(article.publishedAt);
+        metaRow.appendChild(dt);
+      }
+
+      if (article.author) {
+        const author = document.createElement("span");
+        author.textContent = article.author;
+        metaRow.appendChild(author);
+      }
+
+      item.appendChild(metaRow);
+      frag.appendChild(item);
+    });
+
+    el.searchResults.appendChild(frag);
+    renderSearchMoreButton();
+  }
+
   // --- Reader & Article Loading ---
 
-  async function openArticleByIndex(index) {
-    if (index < 0 || index >= state.articles.length) return;
+  async function openArticleByIndex(index, origin = null) {
+    if (origin) {
+      state.readerOrigin = origin;
+    }
+    const list = getActiveArticleList();
+    if (index < 0 || index >= list.length) return;
     abortAIStream();
     closeSheets();
 
     const loadSeq = ++state.articleLoadSeq;
-    const summaryItem = state.articles[index];
+    const summaryItem = list[index];
     state.currentArticleIndex = index;
     state.currentArticle = Object.assign({}, summaryItem);
     state.viewingAI = { active: false, label: "", title: "", text: "" };
@@ -1020,9 +1650,12 @@
     renderReaderShell(state.currentArticle, true);
 
     try {
-      const colParam = state.currentSite && state.currentSite.kind === "collection"
-        ? `?collection_id=${encodeURIComponent(state.currentSite.id)}`
-        : "";
+      const colParam =
+        state.readerOrigin !== "search" &&
+        state.currentSite &&
+        state.currentSite.kind === "collection"
+          ? `?collection_id=${encodeURIComponent(state.currentSite.id)}`
+          : "";
       const data = await apiRequest(`/api/articles/${summaryItem.id}${colParam}`);
       if (loadSeq !== state.articleLoadSeq) return;
 
@@ -1110,27 +1743,48 @@
     }
 
     // Footer prev/next buttons
-    const isWiki = isWikipediaRandomSite(state.currentSite);
+    const fromSearch = state.readerOrigin === "search";
+    const activeList = getActiveArticleList();
+    const isWiki = !fromSearch && isWikipediaRandomSite(state.currentSite);
     el.btnPrevArticle.disabled = state.currentArticleIndex <= 0;
     el.btnNextArticle.disabled = isWiki
       ? isLoading
       : state.currentArticleIndex < 0 ||
-        state.currentArticleIndex >= state.articles.length - 1;
+        state.currentArticleIndex >= activeList.length - 1;
     el.btnNextArticle.textContent = isWiki ? t("nextRandom") : t("nextArticle");
-    el.btnBackListFooter.textContent = isWiki ? t("backToSites") : t("backToList");
+    el.btnBackListFooter.textContent = fromSearch
+      ? t("backToSearch")
+      : isWiki
+      ? t("backToSites")
+      : t("backToList");
 
     updateTopbarTitle();
     updateReadingProgress();
   }
 
   function markArticleRead(articleId) {
+    let changedUnreadSiteId = null;
     const item = state.articles.find((a) => a.id === articleId);
     if (item && !item.isRead) {
       item.isRead = true;
-      if (state.currentSite && state.currentSite.unreadCount > 0) {
+      changedUnreadSiteId = item.siteId || (state.currentSite && state.currentSite.id) || null;
+      renderArticles();
+    }
+    const searchItem = state.search.results.find((a) => a.id === articleId);
+    if (searchItem && !searchItem.isRead) {
+      searchItem.isRead = true;
+      if (!changedUnreadSiteId) {
+        changedUnreadSiteId = searchItem.siteId || null;
+      }
+      renderSearchResults();
+    }
+    if (changedUnreadSiteId) {
+      const site = state.sites.find((s) => s.id === changedUnreadSiteId);
+      if (site && site.unreadCount > 0) {
+        site.unreadCount -= 1;
+      } else if (state.currentSite && state.currentSite.id === changedUnreadSiteId && state.currentSite.unreadCount > 0) {
         state.currentSite.unreadCount -= 1;
       }
-      renderArticles();
       renderSites();
     }
     fetch(`/api/articles/${articleId}/read`, {
@@ -1141,13 +1795,14 @@
 
   function openAdjacentArticle(delta) {
     if (state.view !== "reader") return;
+    const activeList = getActiveArticleList();
     const target = state.currentArticleIndex + delta;
     if (target < 0) {
       showToast(t("firstArticle"), 1500);
       return;
     }
-    if (target >= state.articles.length) {
-      if (isWikipediaRandomSite(state.currentSite)) {
+    if (target >= activeList.length) {
+      if (state.readerOrigin !== "search" && isWikipediaRandomSite(state.currentSite)) {
         openNextRandomWikipedia();
         return;
       }
@@ -1164,11 +1819,21 @@
     }
     if (state.view === "reader") {
       abortAIStream();
-      if (isWikipediaRandomSite(state.currentSite)) {
+      if (state.readerOrigin === "search") {
+        setView("search");
+      } else if (isWikipediaRandomSite(state.currentSite)) {
         setView("sites");
         renderSites();
       } else {
         setView("articles");
+      }
+    } else if (state.view === "search") {
+      abortSearchRequest();
+      if (state.searchOrigin === "articles" && state.currentSite) {
+        setView("articles");
+      } else {
+        setView("sites");
+        renderSites();
       }
     } else if (state.view === "articles") {
       setView("sites");
@@ -1249,7 +1914,12 @@
     };
 
     try {
-      const colId = state.currentSite && state.currentSite.kind === "collection" ? state.currentSite.id : 0;
+      const colId =
+        state.readerOrigin !== "search" &&
+        state.currentSite &&
+        state.currentSite.kind === "collection"
+          ? state.currentSite.id
+          : 0;
       const res = await fetch(`/api/articles/${article.id}/ai`, {
         method: "POST",
         headers: authHeaders({
@@ -1331,6 +2001,11 @@
               if (listItem) {
                 listItem.hasAiContent = true;
                 renderArticles();
+              }
+              const searchItem = state.search.results.find((a) => a.id === article.id);
+              if (searchItem) {
+                searchItem.hasAiContent = true;
+                renderSearchResults();
               }
             }
           } else if (ev.type === "error") {
@@ -1584,7 +2259,11 @@
           Math.abs(dx) >= SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * 1.4;
 
         if (isHorizontalSwipe) {
-          if (state.view === "articles" && touchStartX <= EDGE_THRESHOLD && dx > 0) {
+          if (
+            (state.view === "articles" || state.view === "search") &&
+            touchStartX <= EDGE_THRESHOLD &&
+            dx > 0
+          ) {
             goBack();
             return;
           }
@@ -1651,6 +2330,16 @@
   function initKeyboardShortcuts() {
     document.addEventListener("keydown", (ev) => {
       if (el.appShell.classList.contains("hidden")) return;
+
+      // Cmd+K / Ctrl+K opens search from anywhere in authenticated app
+      if ((ev.metaKey || ev.ctrlKey) && (ev.key === "k" || ev.key === "K")) {
+        if (state.view === "sites" || state.view === "articles" || state.view === "search") {
+          ev.preventDefault();
+          openSearchView();
+        }
+        return;
+      }
+
       const tag = ev.target && ev.target.tagName;
       if (
         tag === "INPUT" ||
@@ -1658,6 +2347,16 @@
         tag === "SELECT" ||
         (ev.target && ev.target.isContentEditable)
       ) {
+        if (ev.key === "Escape" && ev.target === el.inputSearch) {
+          ev.preventDefault();
+          if (el.inputSearch.value.length > 0) {
+            el.inputSearch.value = "";
+            scheduleSearch(true);
+            el.inputSearch.focus();
+          } else {
+            goBack();
+          }
+        }
         return;
       }
 
@@ -1672,6 +2371,12 @@
           ev.preventDefault();
           closeSheets();
         }
+        return;
+      }
+
+      if (ev.key === "/" && (state.view === "sites" || state.view === "articles")) {
+        ev.preventDefault();
+        openSearchView();
         return;
       }
 
@@ -1745,10 +2450,44 @@
     });
 
     el.btnBack.addEventListener("click", goBack);
+    el.btnSearch.addEventListener("click", openSearchView);
     el.btnRefresh.addEventListener("click", triggerCurrentRefresh);
     el.btnReaderAI.addEventListener("click", openAISheet);
     el.btnSettings.addEventListener("click", openSettingsSheet);
     el.btnAiStop.addEventListener("click", () => abortAIStream(true));
+
+    // Search input bindings (with IME composition guard)
+    el.inputSearch.addEventListener("compositionstart", () => {
+      state.search.composing = true;
+    });
+    el.inputSearch.addEventListener("compositionend", () => {
+      state.search.composing = false;
+      scheduleSearch(false);
+    });
+    el.inputSearch.addEventListener("input", () => {
+      el.btnSearchClear.classList.toggle("hidden", el.inputSearch.value.length === 0);
+      if (!state.search.composing) {
+        scheduleSearch(false);
+      }
+    });
+    el.inputSearch.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !state.search.composing) {
+        ev.preventDefault();
+        const q = el.inputSearch.value.trim();
+        if (q) {
+          saveRecentSearch(q);
+          scheduleSearch(true);
+        }
+      }
+    });
+    el.btnSearchClear.addEventListener("click", () => {
+      el.inputSearch.value = "";
+      scheduleSearch(true);
+      try {
+        el.inputSearch.focus();
+      } catch (_) {}
+    });
+    el.btnSearchMore.addEventListener("click", () => runSearch(true));
 
     // Prevent iOS Safari pinch-to-zoom / zoom-out from breaking the PWA layout.
     const preventZoom = (e) => e.preventDefault();
@@ -1806,6 +2545,7 @@
   function init() {
     applyTheme(storageGet(STORAGE_THEME_KEY, "auto"));
     applyFontSize(storageGet(STORAGE_FONT_KEY, "md"));
+    loadRecentSearches();
     applyLocalizedStaticUI();
     bindEvents();
     initGestures();

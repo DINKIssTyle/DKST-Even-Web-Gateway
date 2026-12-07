@@ -1,7 +1,7 @@
 import type { AICustomPromptInfo, GatewayArticleDetail, GatewayArticleSummary, GatewaySite } from './api.ts';
 import { visibleText, wrapLines } from './display-lines.ts';
 
-export type ScreenMode = 'sites' | 'articles' | 'reader' | 'ai_menu' | 'end_of_list';
+export type ScreenMode = 'sites' | 'articles' | 'reader' | 'ai_menu' | 'end_of_list' | 'image_zoom';
 
 export const VIRTUAL_LIST_ROWS = 7;
 
@@ -90,6 +90,9 @@ export class NavigationState {
   aiViewLabel = '';
   helpMode = false;
   showingCover = false;
+  zoomScrollY = 0;
+  zoomMaxScrollY = 0;
+  zoomFitMode: 'width' | 'height' = 'width';
   bodyLines: string[] = [];
   lineOffset = 0;
   autoScrolling = false;
@@ -138,7 +141,15 @@ export class NavigationState {
     this.lineOffset = 0;
     this.autoScrolling = false;
     this.message = '';
-    this.screen = 'reader';
+    if (this.screen !== 'image_zoom') {
+      this.screen = 'reader';
+    }
+  }
+
+  jumpToEnd(visibleLines: number) {
+    if (this.screen !== 'reader') return;
+    this.showingCover = false;
+    this.lineOffset = Math.max(0, this.bodyLines.length - Math.max(1, visibleLines));
   }
 
   openAIMenu(): boolean {
@@ -160,6 +171,41 @@ export class NavigationState {
     this.endOfListIndex = 0;
     this.message = '';
     this.screen = 'end_of_list';
+    return true;
+  }
+
+  openImageZoom(defaultFit: 'width' | 'height' = 'width'): boolean {
+    if (this.screen !== 'reader' || this.helpMode || !this.currentArticle?.imageUrl) return false;
+    this.autoScrolling = false;
+    this.zoomScrollY = 0;
+    this.zoomMaxScrollY = 0;
+    this.zoomFitMode = defaultFit;
+    this.message = '';
+    this.screen = 'image_zoom';
+    return true;
+  }
+
+  closeImageZoom(): boolean {
+    if (this.screen !== 'image_zoom') return false;
+    this.zoomScrollY = 0;
+    this.zoomMaxScrollY = 0;
+    this.zoomFitMode = 'width';
+    this.screen = 'reader';
+    return true;
+  }
+
+  toggleImageZoomFit(): 'width' | 'height' | null {
+    if (this.screen !== 'image_zoom') return null;
+    this.zoomFitMode = this.zoomFitMode === 'width' ? 'height' : 'width';
+    this.zoomScrollY = 0;
+    return this.zoomFitMode;
+  }
+
+  scrollImageZoom(delta: -1 | 1, step = 144): boolean {
+    if (this.screen !== 'image_zoom' || this.zoomMaxScrollY <= 0) return false;
+    const next = Math.max(0, Math.min(this.zoomMaxScrollY, this.zoomScrollY + delta * Math.max(1, step)));
+    if (next === this.zoomScrollY) return false;
+    this.zoomScrollY = next;
     return true;
   }
 
@@ -189,7 +235,9 @@ export class NavigationState {
     }
     this.autoScrolling = false;
     this.message = '';
-    this.screen = 'reader';
+    if (this.screen !== 'image_zoom') {
+      this.screen = 'reader';
+    }
   }
 
   restoreOriginalArticle(): boolean {
@@ -230,7 +278,9 @@ export class NavigationState {
     this.lineOffset = 0;
     this.autoScrolling = false;
     this.message = '';
-    this.screen = 'reader';
+    if (this.screen !== 'image_zoom') {
+      this.screen = 'reader';
+    }
   }
 
   isWikipediaRandom(): boolean {
@@ -284,6 +334,9 @@ export class NavigationState {
   goBack(rows = VIRTUAL_LIST_ROWS): boolean {
     this.autoScrolling = false;
     this.message = '';
+    if (this.screen === 'image_zoom') {
+      return this.closeImageZoom();
+    }
     if (this.screen === 'ai_menu') {
       this.screen = 'reader';
       return true;

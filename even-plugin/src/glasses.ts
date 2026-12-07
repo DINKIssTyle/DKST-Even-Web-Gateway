@@ -16,7 +16,7 @@ import { brightnessToRatio, type Brightness, type ImageScale } from './appearanc
 import { NATIVE_LINE_HEIGHT, truncateToWidth } from './display-lines.ts';
 import { buildHeaderLayout, HEADER_HEIGHT } from './hud-status.ts';
 import { nativeTimers } from './native-timers.ts';
-import { coverPhotoGeometry, inlineBodyY, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH } from './render.ts';
+import { coverPhotoGeometry, inlineBodyY, photoGeometry, TITLE_HEIGHT, TITLE_MAX_WIDTH, VIEW_HEIGHT, VIEW_WIDTH, ZOOM_TILE_H, ZOOM_TILE_W } from './render.ts';
 import { VIRTUAL_LIST_ROWS, type ScreenMode } from './navigation.ts';
 
 const VLIST_START_Y = HEADER_HEIGHT + 7; // 34px, cleanly below header & gw-input (0..33)
@@ -67,6 +67,9 @@ export interface GlassesFrame {
   showImages: boolean;
   imageScale: ImageScale;
   photo: number[];
+  // Full-screen 2x2 tiled image zoom mode fields
+  zoomTiles?: number[][];
+  zoomKey?: string;
   headerBrightness: Brightness;
   titleBrightness: Brightness;
   bodyBrightness: Brightness;
@@ -79,6 +82,10 @@ export interface GlassesActions {
   onMenuClick?(itemID: number): void;
   onReaderTap(): void;
   onReaderScroll(delta: -1 | 1): void;
+  onReaderLongPress(): void;
+  onZoomTap(): void;
+  onZoomScroll(delta: -1 | 1): void;
+  onZoomClose(): void;
   onBackOrExit(): boolean; // returns true if handled as back, false to exit app
   onPause(): void;
 }
@@ -125,6 +132,8 @@ export class GlassesDisplay {
   private bodyKey = '';
   private articlePhotoKey = '';
   private photoRef?: number[];
+  private zoomSentKey = '';
+  private zoomTilesRef?: number[][];
 
   constructor(private actions: GlassesActions, private onStatus: (status: GlassesStatusKey) => void) {}
 
@@ -251,10 +260,19 @@ export class GlassesDisplay {
             return;
           }
 
+          if (currentMode === 'image_zoom') {
+            if (type === OsEventTypeList.LONG_PRESS_EVENT) this.actions.onZoomClose();
+            else if (type === OsEventTypeList.CLICK_EVENT) this.actions.onZoomTap();
+            else if (type === OsEventTypeList.SCROLL_TOP_EVENT) this.actions.onZoomScroll(-1);
+            else if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT) this.actions.onZoomScroll(1);
+            return;
+          }
+
           // Reader mode
           if (type === OsEventTypeList.CLICK_EVENT) this.actions.onReaderTap();
           if (type === OsEventTypeList.SCROLL_TOP_EVENT) this.actions.onReaderScroll(-1);
           if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT) this.actions.onReaderScroll(1);
+          if (type === OsEventTypeList.LONG_PRESS_EVENT) this.actions.onReaderLongPress();
         });
 
         this.bridge.onDeviceStatusChanged((status) => {
@@ -305,9 +323,22 @@ export class GlassesDisplay {
     this.bodyKey = '';
     this.articlePhotoKey = '';
     this.photoRef = undefined;
+    this.zoomSentKey = '';
+    this.zoomTilesRef = undefined;
   }
 
   private syncCacheFromFrame(frame: GlassesFrame) {
+    if (frame.mode === 'image_zoom') {
+      this.headerLeftKey = '';
+      this.headerRightKey = '';
+      this.titleKey = '';
+      this.bodyKey = '';
+      this.articlePhotoKey = '';
+      this.photoRef = undefined;
+      this.zoomSentKey = '';
+      this.zoomTilesRef = undefined;
+      return;
+    }
     const header = buildHeaderLayout(frame.headerLeft, frame.time, frame.battery);
     this.headerLeftKey = `${header.left.content}:${frame.headerBrightness}`;
     this.headerRightKey = `${header.right.content}:${frame.headerBrightness}`;
@@ -321,6 +352,8 @@ export class GlassesDisplay {
     }
     this.articlePhotoKey = '';
     this.photoRef = undefined;
+    this.zoomSentKey = '';
+    this.zoomTilesRef = undefined;
   }
 
   private defaultFrame(): GlassesFrame {
@@ -374,6 +407,9 @@ export class GlassesDisplay {
   }
 
   private signatureOf(frame: GlassesFrame): string {
+    if (frame.mode === 'image_zoom') {
+      return 'image_zoom';
+    }
     if (frame.mode === 'reader') {
       const menuSig = (frame.menuItems || []).map((m) => `${m.itemID}:${m.itemName}`).join(',');
       return `reader:${frame.coverOnly ? 'cover' : frame.visibleLines}:${frame.showImages}:${frame.imageScale}:${menuSig}`;
@@ -384,6 +420,19 @@ export class GlassesDisplay {
   }
 
   private buildLayout(frame: GlassesFrame) {
+    if (frame.mode === 'image_zoom') {
+      return {
+        containerTotalNum: 5,
+        textObject: [createInputSinkContainer(VIEW_WIDTH - 24, 5)],
+        imageObject: [
+          { containerID: 1, containerName: 'gw-img-0', xPosition: 0, yPosition: 0, width: ZOOM_TILE_W, height: ZOOM_TILE_H, zOrderIndex: 1 },
+          { containerID: 2, containerName: 'gw-img-1', xPosition: ZOOM_TILE_W, yPosition: 0, width: ZOOM_TILE_W, height: ZOOM_TILE_H, zOrderIndex: 2 },
+          { containerID: 3, containerName: 'gw-img-2', xPosition: 0, yPosition: ZOOM_TILE_H, width: ZOOM_TILE_W, height: ZOOM_TILE_H, zOrderIndex: 3 },
+          { containerID: 4, containerName: 'gw-img-3', xPosition: ZOOM_TILE_W, yPosition: ZOOM_TILE_H, width: ZOOM_TILE_W, height: ZOOM_TILE_H, zOrderIndex: 4 },
+        ],
+      };
+    }
+
     const header = buildHeaderLayout(frame.headerLeft, frame.time, frame.battery);
 
     if (isListMode(frame.mode)) {
@@ -645,6 +694,27 @@ export class GlassesDisplay {
     };
 
     if (!this.foreground) return;
+    if (frame.mode === 'image_zoom') {
+      const tiles = frame.zoomTiles;
+      const nextZoomKey = frame.zoomKey ?? '';
+      if (tiles && tiles.length === 4 && (this.zoomSentKey !== nextZoomKey || this.zoomTilesRef !== tiles)) {
+        for (let i = 0; i < 4; i++) {
+          if (!this.foreground || this.latest?.mode !== 'image_zoom' || this.latest.zoomKey !== nextZoomKey) {
+            return;
+          }
+          const tile = tiles[i];
+          if (!tile || tile.length === 0) continue;
+          const res = await this.timed(
+            bridge.updateImageRawData(new ImageRawDataUpdate({ containerID: i + 1, containerName: `gw-img-${i}`, imageData: tile })),
+          );
+          if (res !== 'success') throw new Error(`Zoom tile ${i} transfer failed`);
+        }
+        this.zoomSentKey = nextZoomKey;
+        this.zoomTilesRef = tiles;
+      }
+      return;
+    }
+
     const header = buildHeaderLayout(frame.headerLeft, frame.time, frame.battery);
     const leftKey = `${header.left.content}:${frame.headerBrightness}`;
     if (this.headerLeftKey !== leftKey) {

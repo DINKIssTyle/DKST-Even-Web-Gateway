@@ -336,9 +336,11 @@ export class GatewayClient {
     }
   }
 
-  async fetchImageBlob(imageUrl: string, signal?: AbortSignal): Promise<Blob> {
+  async fetchImageBlob(imageUrl: string, signal?: AbortSignal, width?: number, height?: number): Promise<Blob> {
     const { apiToken } = this.getConfig();
     const params = new URLSearchParams({ url: imageUrl });
+    if (width && width > 0) params.set('w', String(Math.round(width)));
+    if (height && height > 0) params.set('h', String(Math.round(height)));
     if (apiToken) params.set('token', apiToken);
     const res = await fetch(`${this.baseUrl()}/api/image?${params.toString()}`, {
       headers: apiToken ? { Authorization: `Bearer ${apiToken}` } : undefined,

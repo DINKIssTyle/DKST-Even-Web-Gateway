@@ -549,4 +549,44 @@ test('reader rebuildPageContainer attaches menuObject and menuItemClickEvent ope
       }),
     )
     .toBe(true);
+
+  // Long-press in reader opens 2x2 tiled full-screen image_zoom (4 imageObjects of 288x144) and transfers all 4 tiles
+  await emitEvenEvent(page, 'sysEvent', { eventType: 9 }); // LONG_PRESS_EVENT
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { imageObject?: Array<{ containerName?: string; width?: number; height?: number }> } }> }).nativeCalls;
+        return calls.some(
+          (c) =>
+            c.method === 'rebuildPageContainer' &&
+            c.data?.imageObject?.length === 4 &&
+            c.data.imageObject[0].containerName === 'gw-img-0' &&
+            c.data.imageObject[0].width === 288 &&
+            c.data.imageObject[0].height === 144,
+        );
+      }),
+    )
+    .toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const calls = (window as unknown as { nativeCalls: Array<{ method: string; data?: { containerName?: string } }> }).nativeCalls;
+        const sent = new Set(calls.filter((c) => c.method === 'updateImageRawData' && c.data?.containerName?.startsWith('gw-img-')).map((c) => c.data!.containerName));
+        return sent.size;
+      }),
+    )
+    .toBe(4);
+
+  // Long-press again closes image_zoom back to reader
+  const rebuildsBeforeClose = await page.evaluate(() =>
+    (window as unknown as { nativeCalls: Array<{ method: string }> }).nativeCalls.filter((c) => c.method === 'rebuildPageContainer').length,
+  );
+  await emitEvenEvent(page, 'sysEvent', { eventType: 9 });
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { nativeCalls: Array<{ method: string }> }).nativeCalls.filter((c) => c.method === 'rebuildPageContainer').length,
+      ),
+    )
+    .toBeGreaterThan(rebuildsBeforeClose);
 });
