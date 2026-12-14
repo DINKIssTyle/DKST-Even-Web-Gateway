@@ -1,4 +1,4 @@
-const CACHE_NAME = "dkst-web-gateway-pwa-v9";
+const CACHE_NAME = "dkst-web-gateway-pwa-v11";
 const APP_SHELL = [
   "/",
   "/style.css",

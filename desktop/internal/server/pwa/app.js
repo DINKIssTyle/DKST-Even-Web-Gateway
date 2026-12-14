@@ -1052,6 +1052,7 @@
     el.articlesEmpty.classList.add("hidden");
 
     const frag = document.createDocumentFragment();
+    const isCollection = Boolean(state.currentSite && state.currentSite.kind === "collection");
     state.articles.forEach((article, idx) => {
       const item = document.createElement("button");
       item.type = "button";
@@ -1082,6 +1083,16 @@
 
       const metaRow = document.createElement("div");
       metaRow.className = "article-meta-row";
+
+      if (isCollection) {
+        const siteName = article.siteName || getSiteNameById(article.siteId);
+        if (siteName) {
+          const siteBadge = document.createElement("span");
+          siteBadge.className = "tag tag-site";
+          siteBadge.textContent = siteName;
+          metaRow.appendChild(siteBadge);
+        }
+      }
 
       if (article.aiTitle || article.hasAiContent) {
         const aiBadge = document.createElement("span");
@@ -1585,8 +1596,8 @@
       const metaRow = document.createElement("div");
       metaRow.className = "article-meta-row";
 
-      if (showSiteBadge && article.siteId) {
-        const siteName = getSiteNameById(article.siteId);
+      if (showSiteBadge) {
+        const siteName = article.siteName || getSiteNameById(article.siteId);
         if (siteName) {
           const siteBadge = document.createElement("span");
           siteBadge.className = "tag tag-site";
@@ -1686,6 +1697,28 @@
     }
   }
 
+  function renderReaderBadges(article) {
+    el.readerBadges.textContent = "";
+    const showSiteChip =
+      state.readerOrigin === "search" ||
+      Boolean(state.currentSite && state.currentSite.kind === "collection");
+    if (showSiteChip && article) {
+      const siteName = article.siteName || getSiteNameById(article.siteId);
+      if (siteName) {
+        const siteBadge = document.createElement("span");
+        siteBadge.className = "tag tag-site";
+        siteBadge.textContent = siteName;
+        el.readerBadges.appendChild(siteBadge);
+      }
+    }
+    if (state.viewingAI.active) {
+      const badge = document.createElement("span");
+      badge.className = "tag tag-ai";
+      badge.textContent = state.viewingAI.label || t("aiProcessedLabel");
+      el.readerBadges.appendChild(badge);
+    }
+  }
+
   function renderReaderShell(article, isLoading) {
     const showAI = state.viewingAI.active;
     const displayTitle = showAI
@@ -1695,13 +1728,7 @@
     el.readerTitle.textContent = displayTitle;
 
     // Badges
-    el.readerBadges.textContent = "";
-    if (showAI) {
-      const badge = document.createElement("span");
-      badge.className = "tag tag-ai";
-      badge.textContent = state.viewingAI.label || t("aiProcessedLabel");
-      el.readerBadges.appendChild(badge);
-    }
+    renderReaderBadges(article);
 
     // Meta info
     const metaParts = [];
@@ -1873,7 +1900,7 @@
     const savedScroll = el.mainScroll.scrollTop;
     const orig = state.currentArticle;
     el.readerTitle.textContent = orig.title || "(Untitled)";
-    el.readerBadges.textContent = "";
+    renderReaderBadges(orig);
     renderTextParagraphs(el.readerBody, orig.contentText || orig.summary || "");
     el.mainScroll.scrollTop = savedScroll;
     updateReadingProgress();
@@ -1903,11 +1930,7 @@
         text: accumulated,
       };
       el.readerTitle.textContent = streamTitle || article.title;
-      el.readerBadges.textContent = "";
-      const badge = document.createElement("span");
-      badge.className = "tag tag-ai";
-      badge.textContent = streamLabel || t("aiProcessedLabel");
-      el.readerBadges.appendChild(badge);
+      renderReaderBadges(article);
       renderTextParagraphs(el.readerBody, accumulated);
       el.mainScroll.scrollTop = savedScroll;
       updateReadingProgress();
