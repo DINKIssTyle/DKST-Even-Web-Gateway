@@ -1,3 +1,9 @@
+import { WebSpeechTTSEngine } from "/tts/engine-webspeech.js";
+import { GatewayTTSEngine } from "/tts/engine-gateway.js";
+import { AIStreamTTSGate } from "/tts/ai-stream-gate.js";
+import { ArticleTTSPlayer } from "/tts/player.js";
+import { ScreenGuard } from "/tts/screen-guard.js";
+
 (() => {
   "use strict";
 
@@ -5,8 +11,26 @@
   const STORAGE_THEME_KEY = "dkst_pwa_theme";
   const STORAGE_FONT_KEY = "dkst_pwa_font_size";
   const STORAGE_RECENT_SEARCH_KEY = "dkst_pwa_recent_searches";
+  const STORAGE_TTS_SETTINGS_KEY = "dkst_pwa_tts_settings";
   const SEARCH_PAGE_LIMIT = 20;
   const MAX_RECENT_SEARCHES = 8;
+
+  const DEFAULT_TTS_SETTINGS = {
+    engine: "gateway", // "gateway" | "webspeech"
+    voice: "",
+    gatewayVoice: "",
+    browserVoice: "",
+    quality: "high", // "low" | "medium" | "high" | "lossless"
+    rate: 1.0,
+    pitch: 1.0,
+    volume: 1.0,
+    continuousPlay: true,
+    skipRead: false,
+    sleepAfterArticles: 0,
+    postPauseMs: 1500,
+    wakeLock: true,
+    dimScreen: false,
+  };
 
   function detectLang() {
     const raw = (navigator.language || "en").toLowerCase();
@@ -88,7 +112,51 @@
       fontSizeLabel: "글자 크기",
       gesturesLabel: "제스처 및 단축키",
       gestureHints:
-        "• 목록: 아래로 당겨 새로고침, 왼쪽 가장자리 스와이프로 뒤로\n• 리더: 좌/우 스와이프(이전/다음 글), 왼쪽 가장자리 스와이프 또는 두 번 탭(목록으로)\n• 키보드: / 또는 ⌘K(검색), ←/→(이동), Esc(뒤로), A(AI), R(새로고침)",
+        "• 목록: 아래로 당겨 새로고침, 왼쪽 가장자리 스와이프로 뒤로\n• 리더: 좌/우 스와이프(이전/다음 글), 왼쪽 가장자리 스와이프 또는 두 번 탭(목록으로)\n• 키보드: / 또는 ⌘K(검색), ←/→(이동), Esc(뒤로), A(AI), T(TTS), Shift+D(화면 어둡게), R(새로고침)",
+      ttsSectionLabel: "TTS 음성 읽기",
+      ttsEngineLabel: "TTS 엔진",
+      ttsEngineGateway: "게이트웨이 macOS TTS (Phonon · 프리미엄 지원)",
+      ttsEngineGatewayUnavailable: "게이트웨이 macOS TTS (미지원)",
+      ttsEngineWebSpeech: "브라우저/OS 내장 TTS",
+      ttsVoiceLabel: "음성",
+      ttsQualityLabel: "음질 (압축)",
+      ttsQualityHigh: "고음질 (AAC 64k · 추천)",
+      ttsQualityMedium: "표준 (AAC 48k)",
+      ttsQualityLow: "저용량 (AAC 24k)",
+      ttsQualityLossless: "무손실 (WAV 원본)",
+      ttsVoiceAuto: "자동 (언어에 맞춤)",
+      ttsTestBtn: "미리듣기",
+      ttsTestSample: "안녕하세요. 이븐 웹 게이트웨이 음성 읽기 테스트입니다.",
+      ttsRateLabel: "읽기 속도",
+      ttsContinuousLabel: "연속 재생",
+      ttsContinuousDesc: "기사가 끝나면 다음 기사로 자동 이동하여 이어 읽습니다.",
+      ttsSkipReadLabel: "이미 읽은 기사 건너뛰기",
+      ttsSleepLabel: "수면 타이머",
+      ttsSleepOff: "끄기",
+      ttsSleepCount: (n) => `${n}편 후 정지`,
+      ttsScreenLabel: "재생 중 화면 보호",
+      ttsWakeLockLabel: "화면 꺼짐 방지",
+      ttsWakeLockDescActive: "재생 중 화면 자동 꺼짐 방지 활성됨",
+      ttsWakeLockDescReady: "TTS 재생 중 화면이 자동으로 꺼지지 않도록 유지합니다.",
+      ttsWakeLockDescInsecure: "HTTPS(터널) 또는 localhost 환경에서만 동작합니다.",
+      ttsWakeLockDescUnsupported: "현재 브라우저에서는 Wake Lock을 지원하지 않습니다.",
+      ttsDimLabel: "재생 중 화면 최소 밝기",
+      ttsDimDesc: "재생 중 화면을 순흑색(OLED 최소 밝기)으로 어둡게 전환합니다.",
+      ttsPlaying: "읽는 중",
+      ttsPaused: "일시정지",
+      ttsLoading: "준비 중...",
+      ttsWaitingAI: "AI 처리 대기 중...",
+      ttsAIFailed: "AI 가공에 실패하여 음성 읽기를 중지했습니다.",
+      ttsUnsupported: "이 브라우저에서는 음성 읽기(Web Speech API)를 지원하지 않습니다.",
+      ttsSleepReached: "설정한 수면 타이머에 도달해 재생을 마쳤습니다.",
+      ttsQueueFinished: "마지막 기사까지 모두 읽어 재생을 마쳤습니다.",
+      ttsDimStatus: "TTS 재생 중 · 최소 밝기 모드",
+      ttsDimPause: "일시정지",
+      ttsDimResume: "재개",
+      ttsDimNext: "다음 글",
+      ttsDimStop: "정지",
+      ttsDimWakeBtn: "화면 밝히기",
+      ttsDimHint: "화면을 두 번 탭하거나 위 버튼을 눌러 밝히세요",
       logout: "로그아웃",
       loggedOut: "로그아웃되었습니다.",
       firstArticle: "첫 번째 기사입니다.",
@@ -163,7 +231,51 @@
       fontSizeLabel: "Font Size",
       gesturesLabel: "Gestures & Shortcuts",
       gestureHints:
-        "• Lists: Pull down to refresh, swipe right from left edge to go back\n• Reader: Swipe left/right (next/prev), left-edge swipe or double-tap (back to list)\n• Keyboard: / or ⌘K (search), ←/→ (prev/next), Esc (back), A (AI), R (refresh)",
+        "• Lists: Pull down to refresh, swipe right from left edge to go back\n• Reader: Swipe left/right (next/prev), left-edge swipe or double-tap (back to list)\n• Keyboard: / or ⌘K (search), ←/→ (prev/next), Esc (back), A (AI), T (TTS), Shift+D (dim screen), R (refresh)",
+      ttsSectionLabel: "TTS Read Aloud",
+      ttsEngineLabel: "TTS Engine",
+      ttsEngineGateway: "Gateway macOS TTS (Phonon & Premium)",
+      ttsEngineGatewayUnavailable: "Gateway macOS TTS (Unavailable)",
+      ttsEngineWebSpeech: "Browser/OS Built-in TTS",
+      ttsVoiceLabel: "Voice",
+      ttsQualityLabel: "Audio Quality",
+      ttsQualityHigh: "High (AAC 64k · Rec.)",
+      ttsQualityMedium: "Standard (AAC 48k)",
+      ttsQualityLow: "Low (AAC 24k · Data Saver)",
+      ttsQualityLossless: "Lossless (WAV)",
+      ttsVoiceAuto: "Auto (match language)",
+      ttsTestBtn: "Preview",
+      ttsTestSample: "Hello. This is a read aloud preview for Even Web Gateway.",
+      ttsRateLabel: "Speech Speed",
+      ttsContinuousLabel: "Continuous Play",
+      ttsContinuousDesc: "Automatically advance to the next article when finished.",
+      ttsSkipReadLabel: "Skip already-read articles",
+      ttsSleepLabel: "Sleep Timer",
+      ttsSleepOff: "Off",
+      ttsSleepCount: (n) => `Stop after ${n}`,
+      ttsScreenLabel: "Screen Protection During TTS",
+      ttsWakeLockLabel: "Prevent Screen Sleep",
+      ttsWakeLockDescActive: "Wake Lock active during playback",
+      ttsWakeLockDescReady: "Keep the screen awake while TTS is playing.",
+      ttsWakeLockDescInsecure: "Requires HTTPS (tunnel) or localhost.",
+      ttsWakeLockDescUnsupported: "Wake Lock API is not supported in this browser.",
+      ttsDimLabel: "Minimum Screen Brightness",
+      ttsDimDesc: "Dim to a pure black OLED overlay while TTS is playing.",
+      ttsPlaying: "Reading",
+      ttsPaused: "Paused",
+      ttsLoading: "Preparing...",
+      ttsWaitingAI: "Waiting for AI...",
+      ttsAIFailed: "AI processing failed. Read aloud stopped.",
+      ttsUnsupported: "Web Speech API is not supported in this browser.",
+      ttsSleepReached: "Sleep timer reached. Playback stopped.",
+      ttsQueueFinished: "Reached the last article. Playback finished.",
+      ttsDimStatus: "TTS Playing · Minimum Brightness",
+      ttsDimPause: "Pause",
+      ttsDimResume: "Resume",
+      ttsDimNext: "Next",
+      ttsDimStop: "Stop",
+      ttsDimWakeBtn: "Brighten Screen",
+      ttsDimHint: "Double-tap anywhere or press the button to brighten",
       logout: "Logout",
       loggedOut: "Logged out.",
       firstArticle: "Already at the first article.",
@@ -220,6 +332,8 @@
     },
     aiStreaming: false,
     aiStreamController: null,
+    aiTTSGate: null,
+    currentTTSSegment: null,
     articleLoadSeq: 0,
     scrollPositions: {
       sites: 0,
@@ -229,6 +343,9 @@
     refreshing: false,
     openSheet: null, // null | "ai" | "settings"
     toastTimer: null,
+    ttsSettings: Object.assign({}, DEFAULT_TTS_SETTINGS),
+    ttsVoices: [],
+    gatewayTTSSupported: false,
   };
 
   // DOM references
@@ -261,6 +378,7 @@
     topbarActions: $("topbar-actions"),
     btnSearch: $("btn-search"),
     btnRefresh: $("btn-refresh"),
+    btnReaderTTS: $("btn-reader-tts"),
     btnReaderAI: $("btn-reader-ai"),
     btnOpenOriginal: $("btn-open-original"),
     btnSettings: $("btn-settings"),
@@ -302,6 +420,18 @@
     readerLoading: $("reader-loading"),
     readerBody: $("reader-body"),
     readerFooter: $("reader-footer"),
+    ttsPlayerBar: $("tts-player-bar"),
+    ttsProgressFill: $("tts-progress-fill"),
+    ttsStatusDot: $("tts-status-dot"),
+    ttsStatusLabel: $("tts-status-label"),
+    ttsSegCounter: $("tts-seg-counter"),
+    btnTTSPrevSeg: $("btn-tts-prev-seg"),
+    btnTTSPlayPause: $("btn-tts-play-pause"),
+    iconTTSPlay: $("icon-tts-play"),
+    iconTTSPause: $("icon-tts-pause"),
+    btnTTSStop: $("btn-tts-stop"),
+    btnTTSNextSeg: $("btn-tts-next-seg"),
+    btnTTSDimNow: $("btn-tts-dim-now"),
     btnPrevArticle: $("btn-prev-article"),
     btnBackListFooter: $("btn-back-list-footer"),
     btnNextArticle: $("btn-next-article"),
@@ -319,10 +449,56 @@
     themeOptLight: $("theme-opt-light"),
     themeOptDark: $("theme-opt-dark"),
     labelFontSize: $("label-font-size"),
+    labelTTSSection: $("label-tts-section"),
+    labelTTSEngine: $("label-tts-engine"),
+    selectTTSEngine: $("select-tts-engine"),
+    optTTSEngineGateway: $("opt-tts-engine-gateway"),
+    optTTSEngineWebSpeech: $("opt-tts-engine-webspeech"),
+    labelTTSVoice: $("label-tts-voice"),
+    selectTTSVoice: $("select-tts-voice"),
+    btnTTSTest: $("btn-tts-test"),
+    ttsQualityField: $("tts-quality-field"),
+    labelTTSQuality: $("label-tts-quality"),
+    selectTTSQuality: $("select-tts-quality"),
+    optTTSQualityHigh: $("opt-tts-quality-high"),
+    optTTSQualityMedium: $("opt-tts-quality-medium"),
+    optTTSQualityLow: $("opt-tts-quality-low"),
+    optTTSQualityLossless: $("opt-tts-quality-lossless"),
+    labelTTSRate: $("label-tts-rate"),
+    ttsRateValue: $("tts-rate-value"),
+    inputTTSRate: $("input-tts-rate"),
+    labelTTSContinuous: $("label-tts-continuous"),
+    descTTSContinuous: $("desc-tts-continuous"),
+    toggleTTSContinuous: $("toggle-tts-continuous"),
+    labelTTSSkipRead: $("label-tts-skip-read"),
+    toggleTTSSkipRead: $("toggle-tts-skip-read"),
+    labelTTSSleep: $("label-tts-sleep"),
+    selectTTSSleep: $("select-tts-sleep"),
+    optTTSSleep0: $("opt-tts-sleep-0"),
+    optTTSSleep3: $("opt-tts-sleep-3"),
+    optTTSSleep5: $("opt-tts-sleep-5"),
+    optTTSSleep10: $("opt-tts-sleep-10"),
+    labelTTSScreen: $("label-tts-screen"),
+    labelTTSWakeLock: $("label-tts-wakelock"),
+    descTTSWakeLock: $("desc-tts-wakelock"),
+    toggleTTSWakeLock: $("toggle-tts-wakelock"),
+    labelTTSDim: $("label-tts-dim"),
+    descTTSDim: $("desc-tts-dim"),
+    toggleTTSDim: $("toggle-tts-dim"),
     labelGestures: $("label-gestures"),
     gestureHints: $("gesture-hints"),
     settingsAiInfo: $("settings-ai-info"),
     btnLogout: $("btn-logout"),
+
+    ttsDimmerOverlay: $("tts-dimmer-overlay"),
+    ttsDimmerStatus: $("tts-dimmer-status"),
+    ttsDimmerTitle: $("tts-dimmer-title"),
+    ttsDimmerProgress: $("tts-dimmer-progress"),
+    btnDimmerPause: $("btn-dimmer-pause"),
+    btnDimmerNext: $("btn-dimmer-next"),
+    btnDimmerStop: $("btn-dimmer-stop"),
+    btnDimmerWake: $("btn-dimmer-wake"),
+    ttsDimmerHint: $("tts-dimmer-hint"),
 
     toast: $("toast"),
   };
@@ -439,10 +615,12 @@
     }
     const blocks = cleaned.split(/\n{2,}/);
     const frag = document.createDocumentFragment();
+    let paraIdx = 0;
     for (const block of blocks) {
       const trimmed = block.trim();
       if (!trimmed) continue;
       const p = document.createElement("p");
+      p.dataset.paraIdx = String(paraIdx++);
       const lines = trimmed.split("\n");
       lines.forEach((line, idx) => {
         if (idx > 0) p.appendChild(document.createElement("br"));
@@ -540,6 +718,7 @@
 
     if (state.view === "reader" && viewName !== "reader") {
       abortAIStream();
+      stopTTS();
     }
 
     state.view = viewName;
@@ -556,6 +735,7 @@
     el.btnBack.classList.toggle("hidden", viewName === "sites");
     el.btnSearch.classList.toggle("hidden", viewName !== "sites" && viewName !== "articles");
     el.btnRefresh.classList.toggle("hidden", viewName === "reader" || isSearch);
+    el.btnReaderTTS.classList.toggle("hidden", viewName !== "reader");
     el.btnReaderAI.classList.toggle("hidden", viewName !== "reader");
     el.readerFooter.classList.toggle("hidden", viewName !== "reader");
     el.readingProgress.classList.toggle("hidden", viewName !== "reader");
@@ -699,7 +879,7 @@
   async function enterAuthenticatedApp() {
     showAppShell();
     setView("sites");
-    await Promise.all([loadSites(false), loadAIStatus()]);
+    await Promise.all([loadSites(false), loadAIStatus(), populateTTSVoices()]);
   }
 
   async function handleLoginSubmit(ev) {
@@ -737,6 +917,7 @@
 
   function handleLogout() {
     abortAIStream();
+    stopTTS();
     abortSearchRequest();
     closeSheets();
     storageRemove(STORAGE_TOKEN_KEY);
@@ -900,9 +1081,10 @@
     await loadArticles(site.id, false);
   }
 
-  async function openNextRandomWikipedia() {
+  async function openNextRandomWikipedia({ keepTTS = false } = {}) {
     const site = state.currentSite;
-    if (!site || !isWikipediaRandomSite(site)) return;
+    if (!site || !isWikipediaRandomSite(site)) return false;
+    if (!keepTTS) stopTTS();
     abortAIStream();
     closeSheets();
 
@@ -957,13 +1139,15 @@
       if (full.aiContentPending) {
         startArticleAI("site_content");
       }
+      return true;
     } catch (err) {
-      if (loadSeq !== state.articleLoadSeq) return;
+      if (loadSeq !== state.articleLoadSeq) return false;
       el.readerLoading.classList.add("hidden");
       el.btnNextArticle.disabled = false;
       if (err.status !== 401) {
         showToast(err.message || t("networkError"));
       }
+      return false;
     }
   }
 
@@ -1642,12 +1826,13 @@
 
   // --- Reader & Article Loading ---
 
-  async function openArticleByIndex(index, origin = null) {
+  async function openArticleByIndex(index, origin = null, { keepTTS = false } = {}) {
     if (origin) {
       state.readerOrigin = origin;
     }
     const list = getActiveArticleList();
-    if (index < 0 || index >= list.length) return;
+    if (index < 0 || index >= list.length) return false;
+    if (!keepTTS) stopTTS();
     abortAIStream();
     closeSheets();
 
@@ -1688,12 +1873,14 @@
       if (full.aiContentPending) {
         startArticleAI("site_content");
       }
+      return true;
     } catch (err) {
-      if (loadSeq !== state.articleLoadSeq) return;
+      if (loadSeq !== state.articleLoadSeq) return false;
       el.readerLoading.classList.add("hidden");
       if (err.status !== 401) {
         showToast(err.message || t("networkError"));
       }
+      return false;
     }
   }
 
@@ -1879,6 +2066,10 @@
   }
 
   function abortAIStream(notify = false) {
+    if (state.aiTTSGate && !state.aiTTSGate.done) {
+      state.aiTTSGate.abort();
+    }
+    state.aiTTSGate = null;
     if (state.aiStreamController) {
       try {
         state.aiStreamController.abort();
@@ -1895,6 +2086,7 @@
 
   function showOriginalArticleContent() {
     abortAIStream();
+    stopTTS();
     if (!state.currentArticle) return;
     state.viewingAI = { active: false, label: "", title: "", text: "" };
     const savedScroll = el.mainScroll.scrollTop;
@@ -1921,6 +2113,18 @@
     let streamLabel = t("aiProcessedLabel");
     let accumulated = "";
 
+    const gate = new AIStreamTTSGate({
+      articleId: article.id,
+      action,
+      title: streamTitle,
+    });
+    state.aiTTSGate = gate;
+
+    // If TTS is currently reading (e.g. original text), seamlessly switch to this AI stream.
+    if (ttsPlayer.isActive() && action !== "site_content") {
+      ttsPlayer.restartForContentChange();
+    }
+
     const applyStreamFrame = () => {
       const savedScroll = el.mainScroll.scrollTop;
       state.viewingAI = {
@@ -1932,6 +2136,7 @@
       el.readerTitle.textContent = streamTitle || article.title;
       renderReaderBadges(article);
       renderTextParagraphs(el.readerBody, accumulated);
+      reapplyCurrentTTSHighlight({ scroll: false });
       el.mainScroll.scrollTop = savedScroll;
       updateReadingProgress();
     };
@@ -1999,7 +2204,10 @@
           }
 
           if (ev.type === "meta") {
-            if (ev.title) streamTitle = ev.title;
+            if (ev.title) {
+              streamTitle = ev.title;
+              gate.setTitle(streamTitle);
+            }
             if (ev.label) {
               streamLabel = ev.label;
               setAIStreamingUI(true, streamLabel);
@@ -2008,14 +2216,19 @@
           } else if (ev.type === "delta") {
             if (typeof ev.text === "string" && ev.text.length > 0) {
               accumulated += ev.text;
+              gate.pushDelta(ev.text);
               applyStreamFrame();
             }
           } else if (ev.type === "done") {
-            if (ev.title) streamTitle = ev.title;
+            if (ev.title) {
+              streamTitle = ev.title;
+              gate.setTitle(streamTitle);
+            }
             if (ev.label) streamLabel = ev.label;
             if (typeof ev.contentText === "string" && ev.contentText.length > 0) {
               accumulated = ev.contentText;
             }
+            gate.complete(accumulated);
             applyStreamFrame();
             if (action === "site_content" && state.currentArticle && state.currentArticle.id === article.id) {
               state.currentArticle.aiContent = accumulated;
@@ -2032,6 +2245,7 @@
               }
             }
           } else if (ev.type === "error") {
+            gate.fail(ev.error || "AI error");
             showToast(ev.error || "AI error", 3000);
           }
         };
@@ -2057,14 +2271,21 @@
         streamTitle = data.title || streamTitle;
         streamLabel = data.label || streamLabel;
         accumulated = data.contentText || "";
+        gate.setTitle(streamTitle);
+        gate.complete(accumulated);
         applyStreamFrame();
       }
     } catch (err) {
       if (err && err.name === "AbortError") {
+        gate.abort();
         return;
       }
+      gate.fail(err?.message || "AI error");
       showToast(err.message || "AI error", 3000);
     } finally {
+      if (!gate.done) {
+        gate.complete(accumulated);
+      }
       if (state.aiStreamController === controller) {
         state.aiStreamController = null;
         setAIStreamingUI(false);
@@ -2156,6 +2377,8 @@
     closeSheets();
     state.openSheet = "settings";
     updateSettingsAIInfo();
+    syncTTSSettingsUI();
+    void populateTTSVoices();
     el.sheetBackdrop.classList.remove("hidden");
     el.sheetSettings.classList.remove("hidden");
   }
@@ -2385,6 +2608,10 @@
 
       if (ev.key === "Escape") {
         ev.preventDefault();
+        if (screenGuard.isDimmed()) {
+          screenGuard.wakeScreenTemporarily(15000);
+          return;
+        }
         goBack();
         return;
       }
@@ -2413,6 +2640,12 @@
         } else if (ev.key === "a" || ev.key === "A") {
           ev.preventDefault();
           openAISheet();
+        } else if (ev.key === "t" || ev.key === "T") {
+          ev.preventDefault();
+          toggleReaderTTS();
+        } else if (ev.shiftKey && (ev.key === "d" || ev.key === "D")) {
+          ev.preventDefault();
+          toggleManualDimmer();
         }
       } else if (ev.key === "r" || ev.key === "R") {
         ev.preventDefault();
@@ -2451,6 +2684,36 @@
     el.themeOptLight.textContent = t("themeLight");
     el.themeOptDark.textContent = t("themeDark");
     el.labelFontSize.textContent = t("fontSizeLabel");
+    el.labelTTSSection.textContent = t("ttsSectionLabel");
+    el.labelTTSEngine.textContent = t("ttsEngineLabel");
+    el.optTTSEngineGateway.textContent = t("ttsEngineGateway");
+    el.optTTSEngineWebSpeech.textContent = t("ttsEngineWebSpeech");
+    el.labelTTSVoice.textContent = t("ttsVoiceLabel");
+    el.btnTTSTest.textContent = t("ttsTestBtn");
+    el.labelTTSQuality.textContent = t("ttsQualityLabel");
+    el.optTTSQualityHigh.textContent = t("ttsQualityHigh");
+    el.optTTSQualityMedium.textContent = t("ttsQualityMedium");
+    el.optTTSQualityLow.textContent = t("ttsQualityLow");
+    el.optTTSQualityLossless.textContent = t("ttsQualityLossless");
+    el.labelTTSRate.textContent = t("ttsRateLabel");
+    el.labelTTSContinuous.textContent = t("ttsContinuousLabel");
+    el.descTTSContinuous.textContent = t("ttsContinuousDesc");
+    el.labelTTSSkipRead.textContent = t("ttsSkipReadLabel");
+    el.labelTTSSleep.textContent = t("ttsSleepLabel");
+    el.optTTSSleep0.textContent = t("ttsSleepOff");
+    el.optTTSSleep3.textContent = t("ttsSleepCount", 3);
+    el.optTTSSleep5.textContent = t("ttsSleepCount", 5);
+    el.optTTSSleep10.textContent = t("ttsSleepCount", 10);
+    el.labelTTSScreen.textContent = t("ttsScreenLabel");
+    el.labelTTSWakeLock.textContent = t("ttsWakeLockLabel");
+    el.labelTTSDim.textContent = t("ttsDimLabel");
+    el.descTTSDim.textContent = t("ttsDimDesc");
+    el.ttsDimmerStatus.textContent = t("ttsDimStatus");
+    el.btnDimmerPause.textContent = t("ttsDimPause");
+    el.btnDimmerNext.textContent = t("ttsDimNext");
+    el.btnDimmerStop.textContent = t("ttsDimStop");
+    el.btnDimmerWake.textContent = t("ttsDimWakeBtn");
+    el.ttsDimmerHint.textContent = t("ttsDimHint");
     el.labelGestures.textContent = t("gesturesLabel");
     el.gestureHints.textContent = "";
     t("gestureHints")
@@ -2475,9 +2738,80 @@
     el.btnBack.addEventListener("click", goBack);
     el.btnSearch.addEventListener("click", openSearchView);
     el.btnRefresh.addEventListener("click", triggerCurrentRefresh);
+    el.btnReaderTTS.addEventListener("click", toggleReaderTTS);
     el.btnReaderAI.addEventListener("click", openAISheet);
     el.btnSettings.addEventListener("click", openSettingsSheet);
     el.btnAiStop.addEventListener("click", () => abortAIStream(true));
+
+    // TTS player bar controls
+    el.btnTTSPlayPause.addEventListener("click", () => ttsPlayer.togglePlayPause());
+    el.btnTTSStop.addEventListener("click", stopTTS);
+    el.btnTTSPrevSeg.addEventListener("click", () => ttsPlayer.skipSegment(-1));
+    el.btnTTSNextSeg.addEventListener("click", () => ttsPlayer.skipSegment(1));
+    el.btnTTSDimNow.addEventListener("click", toggleManualDimmer);
+
+    // TTS settings controls
+    el.selectTTSEngine.addEventListener("change", () => {
+      const nextEngine = el.selectTTSEngine.value === "gateway" ? "gateway" : "webspeech";
+      stopTTS();
+      updateTTSSettings({ engine: nextEngine });
+      void populateTTSVoices();
+    });
+    el.selectTTSVoice.addEventListener("change", () => {
+      const val = el.selectTTSVoice.value;
+      if (getEffectiveTTSEngineId() === "gateway") {
+        updateTTSSettings({ gatewayVoice: val, voice: val });
+      } else {
+        updateTTSSettings({ browserVoice: val, voice: val });
+      }
+    });
+    el.btnTTSTest.addEventListener("click", previewTTSVoice);
+    el.selectTTSQuality.addEventListener("change", () => {
+      updateTTSSettings({ quality: el.selectTTSQuality.value || "high" });
+    });
+    el.inputTTSRate.addEventListener("input", () => {
+      const rate = Number(el.inputTTSRate.value) || 1.0;
+      el.ttsRateValue.textContent = `${rate.toFixed(1)}x`;
+      updateTTSSettings({ rate });
+    });
+    el.toggleTTSContinuous.addEventListener("change", () => {
+      updateTTSSettings({ continuousPlay: el.toggleTTSContinuous.checked });
+    });
+    el.toggleTTSSkipRead.addEventListener("change", () => {
+      updateTTSSettings({ skipRead: el.toggleTTSSkipRead.checked });
+    });
+    el.selectTTSSleep.addEventListener("change", () => {
+      updateTTSSettings({ sleepAfterArticles: Number(el.selectTTSSleep.value) || 0 });
+    });
+    el.toggleTTSWakeLock.addEventListener("change", () => {
+      updateTTSSettings({ wakeLock: el.toggleTTSWakeLock.checked });
+    });
+    el.toggleTTSDim.addEventListener("change", () => {
+      updateTTSSettings({ dimScreen: el.toggleTTSDim.checked });
+    });
+
+    // OLED Dimmer overlay controls (double-tap anywhere or tap Brighten button)
+    let lastDimTap = 0;
+    el.ttsDimmerOverlay.addEventListener("click", (ev) => {
+      if (ev.target && ev.target.closest("button")) return;
+      const now = Date.now();
+      if (now - lastDimTap < 350) {
+        lastDimTap = 0;
+        screenGuard.wakeScreenTemporarily(15000);
+      } else {
+        lastDimTap = now;
+      }
+    });
+    el.btnDimmerWake.addEventListener("click", () => {
+      screenGuard.wakeScreenTemporarily(15000);
+    });
+    el.btnDimmerPause.addEventListener("click", () => {
+      ttsPlayer.togglePlayPause();
+    });
+    el.btnDimmerNext.addEventListener("click", () => {
+      ttsPlayer.skipArticle(1);
+    });
+    el.btnDimmerStop.addEventListener("click", stopTTS);
 
     // Search input bindings (with IME composition guard)
     el.inputSearch.addEventListener("compositionstart", () => {
@@ -2557,9 +2891,388 @@
 
   function registerServiceWorker() {
     if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      let reloadedForSW = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (reloadedForSW) return;
+        reloadedForSW = true;
+        window.location.reload();
       });
+      window.addEventListener("load", () => {
+        navigator.serviceWorker
+          .register("/sw.js", { updateViaCache: "none" })
+          .then((reg) => {
+            reg.update().catch(() => {});
+          })
+          .catch(() => {});
+      });
+    }
+  }
+
+  // --- TTS & Screen Guard Integration ---
+
+  const webSpeechEngine = new WebSpeechTTSEngine();
+  const gatewayTTSEngine = new GatewayTTSEngine({
+    getAuthHeaders: () => authHeaders(),
+  });
+
+  function getEffectiveTTSEngineId() {
+    if (state.ttsSettings.engine === "gateway" && state.gatewayTTSSupported) {
+      return "gateway";
+    }
+    return "webspeech";
+  }
+
+  function getActiveTTSEngine() {
+    return getEffectiveTTSEngineId() === "gateway" ? gatewayTTSEngine : webSpeechEngine;
+  }
+
+  function getActiveTTSVoice() {
+    return getEffectiveTTSEngineId() === "gateway"
+      ? state.ttsSettings.gatewayVoice || ""
+      : state.ttsSettings.browserVoice || state.ttsSettings.voice || "";
+  }
+
+  const ttsEngineRouter = {
+    supported: () => getActiveTTSEngine().supported(),
+    unlock: () => {
+      webSpeechEngine.unlock();
+      gatewayTTSEngine.unlock();
+    },
+    speak: (text, opts) => getActiveTTSEngine().speak(text, opts),
+    prefetch: (text, opts) => getActiveTTSEngine().prefetch?.(text, opts),
+    pause: () => getActiveTTSEngine().pause(),
+    resume: () => getActiveTTSEngine().resume(),
+    cancel: () => {
+      webSpeechEngine.cancel();
+      gatewayTTSEngine.cancel();
+    },
+  };
+
+  const screenGuard = new ScreenGuard({
+    onWakeLockChange: (info) => updateWakeLockDescription(info),
+    onDimChange: (dimmed) => applyDimmerOverlay(dimmed),
+  });
+
+  function loadTTSSettings() {
+    try {
+      const raw = storageGet(STORAGE_TTS_SETTINGS_KEY, "");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          state.ttsSettings = Object.assign({}, DEFAULT_TTS_SETTINGS, parsed);
+          if (!state.ttsSettings.browserVoice && parsed.voice && parsed.engine !== "gateway") {
+            state.ttsSettings.browserVoice = parsed.voice;
+          }
+          return;
+        }
+      }
+    } catch (_) {}
+    state.ttsSettings = Object.assign({}, DEFAULT_TTS_SETTINGS);
+  }
+
+  function saveTTSSettings() {
+    storageSet(STORAGE_TTS_SETTINGS_KEY, JSON.stringify(state.ttsSettings));
+  }
+
+  function syncTTSSettingsUI() {
+    const s = state.ttsSettings;
+    el.optTTSEngineGateway.disabled = !state.gatewayTTSSupported;
+    el.optTTSEngineGateway.textContent = state.gatewayTTSSupported
+      ? t("ttsEngineGateway")
+      : t("ttsEngineGatewayUnavailable");
+    el.selectTTSEngine.value = getEffectiveTTSEngineId();
+    el.ttsQualityField.classList.toggle("hidden", getEffectiveTTSEngineId() !== "gateway");
+    el.selectTTSQuality.value = s.quality || "high";
+    el.inputTTSRate.value = String(s.rate);
+    el.ttsRateValue.textContent = `${Number(s.rate).toFixed(1)}x`;
+    el.toggleTTSContinuous.checked = Boolean(s.continuousPlay);
+    el.toggleTTSSkipRead.checked = Boolean(s.skipRead);
+    el.selectTTSSleep.value = String(s.sleepAfterArticles || 0);
+    el.toggleTTSWakeLock.checked = Boolean(s.wakeLock);
+    el.toggleTTSDim.checked = Boolean(s.dimScreen);
+    el.btnTTSDimNow.classList.toggle("active", Boolean(s.dimScreen));
+    updateWakeLockDescription(screenGuard.getWakeLockStatus());
+  }
+
+  function updateTTSSettings(patch) {
+    Object.assign(state.ttsSettings, patch);
+    saveTTSSettings();
+    syncTTSSettingsUI();
+    screenGuard.sync({
+      playing: ttsPlayer.state.status === "playing",
+      wakeLock: state.ttsSettings.wakeLock,
+      dimScreen: state.ttsSettings.dimScreen,
+    });
+  }
+
+  function updateWakeLockDescription(info) {
+    if (!el.descTTSWakeLock) return;
+    if (!info.supported) {
+      el.descTTSWakeLock.textContent =
+        info.reason === "insecure"
+          ? t("ttsWakeLockDescInsecure")
+          : t("ttsWakeLockDescUnsupported");
+    } else if (info.active) {
+      el.descTTSWakeLock.textContent = t("ttsWakeLockDescActive");
+    } else {
+      el.descTTSWakeLock.textContent = t("ttsWakeLockDescReady");
+    }
+  }
+
+  function applyDimmerOverlay(dimmed) {
+    el.ttsDimmerOverlay.classList.toggle("hidden", !dimmed);
+    if (el.metaThemeColor) {
+      if (dimmed) {
+        el.metaThemeColor.setAttribute("content", "#000000");
+      } else {
+        updateThemeColorMeta();
+      }
+    }
+  }
+
+  function formatGatewayVoiceLabel(v) {
+    const parts = [];
+    if (v.provider) {
+      parts.push(`★ ${v.name}`);
+    } else {
+      parts.push(v.name);
+    }
+    const lowerName = String(v.name || "").toLowerCase();
+    if (v.quality === "premium" && !lowerName.includes("premium")) {
+      parts.push("Premium");
+    } else if (v.quality === "enhanced" && !lowerName.includes("enhanced")) {
+      parts.push("Enhanced");
+    }
+    const base = parts.join(" · ");
+    return v.lang ? `${base} (${v.lang})` : base;
+  }
+
+  async function populateTTSVoices() {
+    let gwVoices = [];
+    if (state.token || !el.appShell.classList.contains("hidden")) {
+      gwVoices = await gatewayTTSEngine.listVoices();
+      state.gatewayTTSSupported = gatewayTTSEngine.supported();
+    }
+    syncTTSSettingsUI();
+
+    const engineId = getEffectiveTTSEngineId();
+    const voices =
+      engineId === "gateway" ? gwVoices : await webSpeechEngine.listVoices(APP_LANG);
+    state.ttsVoices = voices;
+
+    el.selectTTSVoice.textContent = "";
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "";
+    autoOpt.textContent = t("ttsVoiceAuto");
+    el.selectTTSVoice.appendChild(autoOpt);
+
+    for (const v of voices) {
+      const opt = document.createElement("option");
+      opt.value = v.id;
+      opt.textContent =
+        engineId === "gateway"
+          ? formatGatewayVoiceLabel(v)
+          : v.lang
+          ? `${v.name} (${v.lang})`
+          : v.name;
+      el.selectTTSVoice.appendChild(opt);
+    }
+
+    const savedVoice = getActiveTTSVoice();
+    if (savedVoice && voices.some((v) => v.id === savedVoice)) {
+      el.selectTTSVoice.value = savedVoice;
+    } else {
+      el.selectTTSVoice.value = "";
+    }
+  }
+
+  function previewTTSVoice() {
+    const engine = getActiveTTSEngine();
+    if (!engine.supported()) {
+      showToast(t("ttsUnsupported"));
+      return;
+    }
+    ttsEngineRouter.unlock();
+    ttsEngineRouter.cancel();
+    void engine
+      .speak(t("ttsTestSample"), {
+        voice: getActiveTTSVoice(),
+        rate: state.ttsSettings.rate,
+        pitch: state.ttsSettings.pitch,
+        volume: state.ttsSettings.volume,
+        quality: state.ttsSettings.quality,
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          showToast(err?.message || "TTS error");
+        }
+      });
+  }
+
+  function clearTTSHighlight() {
+    state.currentTTSSegment = null;
+    el.readerTitle.classList.remove("tts-active-para");
+    el.readerBody
+      .querySelectorAll(".tts-active-para")
+      .forEach((node) => node.classList.remove("tts-active-para"));
+  }
+
+  function reapplyCurrentTTSHighlight({ scroll = false } = {}) {
+    const seg = state.currentTTSSegment;
+    el.readerTitle.classList.remove("tts-active-para");
+    el.readerBody
+      .querySelectorAll(".tts-active-para")
+      .forEach((node) => node.classList.remove("tts-active-para"));
+    if (!seg || state.view !== "reader") return;
+    let target = null;
+    if (seg.section === "title") {
+      target = el.readerTitle;
+    } else if (seg.paraIdx >= 0) {
+      target = el.readerBody.querySelector(`p[data-para-idx="${seg.paraIdx}"]`);
+    }
+    if (target) {
+      target.classList.add("tts-active-para");
+      if (scroll && !screenGuard.isDimmed()) {
+        try {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+        } catch (_) {}
+      }
+    }
+  }
+
+  function highlightTTSSegment(seg) {
+    state.currentTTSSegment = seg || null;
+    reapplyCurrentTTSHighlight({ scroll: true });
+  }
+
+  function getCurrentArticleForTTS() {
+    const article = state.currentArticle;
+    if (!article) return null;
+    const showAI = state.viewingAI.active;
+    const title = showAI
+      ? state.viewingAI.title || article.aiTitle || article.title || ""
+      : article.aiTitle || article.title || "";
+    const bodyText = showAI
+      ? state.viewingAI.text || ""
+      : article.aiContent || article.contentText || article.summary || "";
+    const siteName =
+      article.siteName ||
+      getSiteNameById(article.siteId) ||
+      (state.currentSite && state.currentSite.name) ||
+      "";
+    return { id: article.id, title, siteName, bodyText };
+  }
+
+  async function loadAdjacentArticleForTTS(delta, { skipRead = false } = {}) {
+    if (state.view !== "reader") return false;
+    const activeList = getActiveArticleList();
+    const isWiki =
+      state.readerOrigin !== "search" && isWikipediaRandomSite(state.currentSite);
+
+    let target = state.currentArticleIndex + delta;
+    if (delta > 0 && skipRead && !isWiki) {
+      while (target < activeList.length && activeList[target]?.isRead) {
+        target++;
+      }
+    }
+
+    if (target < 0) return false;
+    if (target >= activeList.length) {
+      if (delta > 0 && isWiki) {
+        return openNextRandomWikipedia({ keepTTS: true });
+      }
+      return false;
+    }
+    return openArticleByIndex(target, null, { keepTTS: true });
+  }
+
+  function updateTTSUI(ttsState) {
+    const active = ttsState.status !== "idle";
+    const playing = ttsState.status === "playing";
+    const waitingAI = ttsState.status === "waiting_ai";
+    const paused = ttsState.status === "paused";
+    const livePlaying = playing || waitingAI;
+
+    el.btnReaderTTS.classList.toggle("tts-active", active);
+    el.ttsPlayerBar.classList.toggle("hidden", !active || state.view !== "reader");
+
+    el.iconTTSPlay.classList.toggle("hidden", livePlaying);
+    el.iconTTSPause.classList.toggle("hidden", !livePlaying);
+
+    el.ttsStatusDot.classList.toggle("playing", livePlaying);
+    el.ttsStatusDot.classList.toggle("paused", paused);
+    el.ttsStatusLabel.textContent = waitingAI
+      ? t("ttsWaitingAI")
+      : playing
+      ? t("ttsPlaying")
+      : paused
+      ? t("ttsPaused")
+      : t("ttsLoading");
+
+    const total = ttsState.segments.length;
+    const current = ttsState.segmentIndex >= 0 ? ttsState.segmentIndex + 1 : 0;
+    const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+    el.ttsProgressFill.style.width = `${pct}%`;
+    const totalStr = ttsState.streaming ? `${total}+` : String(total);
+    el.ttsSegCounter.textContent = total > 0 ? `${current} / ${totalStr}` : "";
+
+    // Sync dimmer overlay metadata
+    el.ttsDimmerTitle.textContent = ttsState.articleTitle || "";
+    el.ttsDimmerProgress.textContent = waitingAI
+      ? t("ttsWaitingAI")
+      : total > 0
+      ? `${current} / ${totalStr}`
+      : "";
+    el.btnDimmerPause.textContent = livePlaying ? t("ttsDimPause") : t("ttsDimResume");
+
+    screenGuard.sync({
+      playing: livePlaying,
+      wakeLock: state.ttsSettings.wakeLock,
+      dimScreen: state.ttsSettings.dimScreen,
+    });
+  }
+
+  const ttsPlayer = new ArticleTTSPlayer({
+    engine: ttsEngineRouter,
+    getSettings: () =>
+      Object.assign({}, state.ttsSettings, {
+        voice: getActiveTTSVoice(),
+      }),
+    getCurrentArticleData: getCurrentArticleForTTS,
+    getActiveAIGate: () => state.aiTTSGate,
+    loadAdjacentArticle: loadAdjacentArticleForTTS,
+    onArticleCompleted: (articleId) => {
+      if (articleId) markArticleRead(articleId);
+    },
+    onStateChange: updateTTSUI,
+    onSegmentChange: (seg) => highlightTTSSegment(seg),
+    onNotice: (keyOrMsg) => {
+      const translated = t(keyOrMsg);
+      showToast(translated !== keyOrMsg ? translated : keyOrMsg, 2600);
+    },
+  });
+
+  function toggleReaderTTS() {
+    if (state.view !== "reader") return;
+    if (ttsPlayer.isActive()) {
+      ttsPlayer.togglePlayPause();
+    } else {
+      void ttsPlayer.start();
+    }
+  }
+
+  function stopTTS() {
+    ttsPlayer.stop();
+    screenGuard.deactivate();
+    clearTTSHighlight();
+  }
+
+  function toggleManualDimmer() {
+    if (ttsPlayer.state.status !== "playing") return;
+    if (screenGuard.isDimmed()) {
+      screenGuard.wakeScreenTemporarily(15000);
+    } else {
+      screenGuard.dimNow();
     }
   }
 
@@ -2568,8 +3281,16 @@
   function init() {
     applyTheme(storageGet(STORAGE_THEME_KEY, "auto"));
     applyFontSize(storageGet(STORAGE_FONT_KEY, "md"));
+    loadTTSSettings();
     loadRecentSearches();
     applyLocalizedStaticUI();
+    syncTTSSettingsUI();
+    void populateTTSVoices();
+    if (typeof window !== "undefined" && window.speechSynthesis?.addEventListener) {
+      window.speechSynthesis.addEventListener("voiceschanged", () => {
+        void populateTTSVoices();
+      });
+    }
     bindEvents();
     initGestures();
     initKeyboardShortcuts();

@@ -1427,3 +1427,382 @@ a {
     transform: translateY(0);
   }
 }
+
+/* --- TTS Reader Button, Highlight & Player Bar --- */
+#btn-reader-tts.tts-active {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.reader-title.tts-active-para {
+  color: var(--accent-text);
+  transition: color 0.18s ease;
+}
+
+.reader-body p.tts-active-para {
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  padding: 6px 10px;
+  margin-left: -13px;
+  border-radius: 6px;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.tts-player-bar {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tts-progress-track {
+  width: 100%;
+  height: 2.5px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.tts-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.tts-player-row {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tts-player-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.tts-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.tts-status-dot.playing {
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+.tts-status-dot.paused {
+  background: var(--text-muted);
+  animation: none;
+}
+
+.tts-status-label {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tts-seg-counter {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.tts-player-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tts-ctrl-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.tts-ctrl-btn:hover {
+  background: var(--surface-hover);
+}
+
+.tts-ctrl-btn:active {
+  transform: scale(0.95);
+}
+
+.tts-ctrl-btn.tts-ctrl-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.tts-ctrl-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+/* --- TTS Settings Controls --- */
+.bottom-sheet {
+  max-height: 86dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tts-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.tts-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tts-field-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tts-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tts-field-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tts-rate-value {
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+}
+
+.tts-voice-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tts-select {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.86rem;
+}
+
+.tts-select-compact {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 112px;
+}
+
+.tts-test-btn {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+}
+
+.tts-range {
+  width: 100%;
+  accent-color: var(--accent);
+  margin: 2px 0;
+}
+
+.tts-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.tts-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tts-toggle-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tts-toggle-desc {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.tts-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(128, 138, 152, 0.35);
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.tts-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.tts-switch:checked {
+  background: var(--accent);
+}
+
+.tts-switch:checked::after {
+  transform: translateX(18px);
+}
+
+/* --- OLED Minimum-Brightness Dimmer Overlay --- */
+.tts-dimmer {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000000;
+  color: rgba(255, 255, 255, 0.26);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(24px + var(--safe-top)) 24px calc(24px + var(--safe-bottom));
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tts-dimmer.hidden {
+  display: none;
+}
+
+.tts-dimmer-inner {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+}
+
+.tts-dimmer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8rem;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.22);
+}
+
+.tts-dimmer-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(45, 212, 191, 0.35);
+}
+
+.tts-dimmer-title {
+  font-size: 0.96rem;
+  font-weight: 500;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.28);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tts-dimmer-progress {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.18);
+}
+
+.tts-dimmer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.tts-dimmer-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.3);
+  border-radius: 999px;
+  padding: 9px 15px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tts-dimmer-btn:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tts-dimmer-wake {
+  margin-top: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.32);
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.tts-dimmer-hint {
+  margin: 0;
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.16);
+}

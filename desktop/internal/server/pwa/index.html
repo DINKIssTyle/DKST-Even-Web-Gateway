@@ -122,6 +122,13 @@
               <path d="M21 3v6h-6"/>
             </svg>
           </button>
+          <button id="btn-reader-tts" type="button" class="icon-btn hidden" aria-label="Read aloud">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+          </button>
           <button id="btn-reader-ai" type="button" class="pill-btn hidden" aria-label="AI Actions">
             <span class="sparkle" aria-hidden="true">✦</span>
             <span>AI</span>
@@ -212,6 +219,48 @@
     </main>
 
     <footer id="reader-footer" class="reader-footer hidden">
+      <div id="tts-player-bar" class="tts-player-bar hidden" role="region" aria-label="TTS Player">
+        <div class="tts-progress-track" aria-hidden="true">
+          <div id="tts-progress-fill" class="tts-progress-fill"></div>
+        </div>
+        <div class="tts-player-row">
+          <div class="tts-player-meta">
+            <span id="tts-status-dot" class="tts-status-dot" aria-hidden="true"></span>
+            <span id="tts-status-label" class="tts-status-label"></span>
+            <span id="tts-seg-counter" class="tts-seg-counter"></span>
+          </div>
+          <div class="tts-player-controls">
+            <button id="btn-tts-prev-seg" type="button" class="tts-ctrl-btn" aria-label="Previous sentence">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>
+              </svg>
+            </button>
+            <button id="btn-tts-play-pause" type="button" class="tts-ctrl-btn tts-ctrl-primary" aria-label="Play or pause">
+              <svg id="icon-tts-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"/>
+              </svg>
+              <svg id="icon-tts-pause" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>
+              </svg>
+            </button>
+            <button id="btn-tts-stop" type="button" class="tts-ctrl-btn" aria-label="Stop">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <rect x="5" y="5" width="14" height="14" rx="2"/>
+              </svg>
+            </button>
+            <button id="btn-tts-next-seg" type="button" class="tts-ctrl-btn" aria-label="Next sentence">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>
+              </svg>
+            </button>
+            <button id="btn-tts-dim-now" type="button" class="tts-ctrl-btn" aria-label="Dim screen">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
       <div class="reader-footer-inner">
         <button id="btn-prev-article" type="button" class="nav-pill"></button>
         <button id="btn-back-list-footer" type="button" class="nav-pill nav-pill-ghost"></button>
@@ -271,6 +320,91 @@
       </div>
 
       <div class="setting-group">
+        <div id="label-tts-section" class="setting-label"></div>
+        <div class="tts-settings-card">
+          <div class="tts-field">
+            <label for="select-tts-engine" id="label-tts-engine" class="tts-field-label"></label>
+            <select id="select-tts-engine" class="tts-select">
+              <option value="gateway" id="opt-tts-engine-gateway"></option>
+              <option value="webspeech" id="opt-tts-engine-webspeech"></option>
+            </select>
+          </div>
+
+          <div class="tts-field">
+            <label for="select-tts-voice" id="label-tts-voice" class="tts-field-label"></label>
+            <div class="tts-voice-row">
+              <select id="select-tts-voice" class="tts-select"></select>
+              <button id="btn-tts-test" type="button" class="btn btn-ghost tts-test-btn"></button>
+            </div>
+          </div>
+
+          <div id="tts-quality-field" class="tts-field tts-field-inline">
+            <label for="select-tts-quality" id="label-tts-quality" class="tts-field-label"></label>
+            <select id="select-tts-quality" class="tts-select tts-select-compact">
+              <option value="high" id="opt-tts-quality-high"></option>
+              <option value="medium" id="opt-tts-quality-medium"></option>
+              <option value="low" id="opt-tts-quality-low"></option>
+              <option value="lossless" id="opt-tts-quality-lossless"></option>
+            </select>
+          </div>
+
+          <div class="tts-field">
+            <div class="tts-field-head">
+              <label for="input-tts-rate" id="label-tts-rate" class="tts-field-label"></label>
+              <strong id="tts-rate-value" class="tts-rate-value">1.0x</strong>
+            </div>
+            <input id="input-tts-rate" class="tts-range" type="range" min="0.5" max="2.0" step="0.1" value="1.0">
+          </div>
+
+          <label class="tts-toggle-row">
+            <span class="tts-toggle-text">
+              <span id="label-tts-continuous" class="tts-toggle-title"></span>
+              <span id="desc-tts-continuous" class="tts-toggle-desc"></span>
+            </span>
+            <input id="toggle-tts-continuous" type="checkbox" class="tts-switch" checked>
+          </label>
+
+          <label class="tts-toggle-row">
+            <span class="tts-toggle-text">
+              <span id="label-tts-skip-read" class="tts-toggle-title"></span>
+            </span>
+            <input id="toggle-tts-skip-read" type="checkbox" class="tts-switch">
+          </label>
+
+          <div class="tts-field tts-field-inline">
+            <label for="select-tts-sleep" id="label-tts-sleep" class="tts-field-label"></label>
+            <select id="select-tts-sleep" class="tts-select tts-select-compact">
+              <option value="0" id="opt-tts-sleep-0"></option>
+              <option value="3" id="opt-tts-sleep-3"></option>
+              <option value="5" id="opt-tts-sleep-5"></option>
+              <option value="10" id="opt-tts-sleep-10"></option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <div id="label-tts-screen" class="setting-label"></div>
+        <div class="tts-settings-card">
+          <label class="tts-toggle-row">
+            <span class="tts-toggle-text">
+              <span id="label-tts-wakelock" class="tts-toggle-title"></span>
+              <span id="desc-tts-wakelock" class="tts-toggle-desc"></span>
+            </span>
+            <input id="toggle-tts-wakelock" type="checkbox" class="tts-switch" checked>
+          </label>
+
+          <label class="tts-toggle-row">
+            <span class="tts-toggle-text">
+              <span id="label-tts-dim" class="tts-toggle-title"></span>
+              <span id="desc-tts-dim" class="tts-toggle-desc"></span>
+            </span>
+            <input id="toggle-tts-dim" type="checkbox" class="tts-switch">
+          </label>
+        </div>
+      </div>
+
+      <div class="setting-group">
         <div id="label-gestures" class="setting-label"></div>
         <div id="gesture-hints" class="gesture-hints"></div>
       </div>
@@ -282,9 +416,30 @@
     </div>
   </section>
 
+  <!-- OLED Minimum-Brightness Dimmer Overlay (during TTS playback) -->
+  <section id="tts-dimmer-overlay" class="tts-dimmer hidden" role="dialog" aria-modal="true" aria-label="Screen dimmed">
+    <div class="tts-dimmer-inner">
+      <div class="tts-dimmer-badge">
+        <span class="tts-dimmer-dot" aria-hidden="true"></span>
+        <span id="tts-dimmer-status"></span>
+      </div>
+      <div id="tts-dimmer-title" class="tts-dimmer-title"></div>
+      <div id="tts-dimmer-progress" class="tts-dimmer-progress"></div>
+
+      <div class="tts-dimmer-actions">
+        <button id="btn-dimmer-pause" type="button" class="tts-dimmer-btn"></button>
+        <button id="btn-dimmer-next" type="button" class="tts-dimmer-btn"></button>
+        <button id="btn-dimmer-stop" type="button" class="tts-dimmer-btn"></button>
+      </div>
+
+      <button id="btn-dimmer-wake" type="button" class="tts-dimmer-wake"></button>
+      <p id="tts-dimmer-hint" class="tts-dimmer-hint"></p>
+    </div>
+  </section>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="/app.js" defer></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

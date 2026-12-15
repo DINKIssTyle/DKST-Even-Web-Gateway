@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-//go:embed index.html app.js style.css manifest.webmanifest sw.js icon-192.png icon-512.png
+//go:embed index.html app.js style.css manifest.webmanifest sw.js icon-192.png icon-512.png tts/normalize.js tts/segmenter.js tts/engine-webspeech.js tts/engine-gateway.js tts/ai-stream-gate.js tts/screen-guard.js tts/player.js
 var assets embed.FS
 
 type assetMeta struct {
@@ -17,14 +17,21 @@ type assetMeta struct {
 }
 
 var routeMap = map[string]assetMeta{
-	"":                     {file: "index.html", contentType: "text/html; charset=utf-8", cacheControl: "no-cache"},
-	"index.html":           {file: "index.html", contentType: "text/html; charset=utf-8", cacheControl: "no-cache"},
-	"app.js":               {file: "app.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
-	"style.css":            {file: "style.css", contentType: "text/css; charset=utf-8", cacheControl: "no-cache"},
-	"manifest.webmanifest": {file: "manifest.webmanifest", contentType: "application/manifest+json", cacheControl: "no-cache"},
-	"sw.js":                {file: "sw.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
-	"icon-192.png":         {file: "icon-192.png", contentType: "image/png", cacheControl: "public, max-age=86400"},
-	"icon-512.png":         {file: "icon-512.png", contentType: "image/png", cacheControl: "public, max-age=86400"},
+	"":                        {file: "index.html", contentType: "text/html; charset=utf-8", cacheControl: "no-cache"},
+	"index.html":              {file: "index.html", contentType: "text/html; charset=utf-8", cacheControl: "no-cache"},
+	"app.js":                  {file: "app.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"style.css":               {file: "style.css", contentType: "text/css; charset=utf-8", cacheControl: "no-cache"},
+	"manifest.webmanifest":    {file: "manifest.webmanifest", contentType: "application/manifest+json", cacheControl: "no-cache"},
+	"sw.js":                   {file: "sw.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"icon-192.png":            {file: "icon-192.png", contentType: "image/png", cacheControl: "public, max-age=86400"},
+	"icon-512.png":            {file: "icon-512.png", contentType: "image/png", cacheControl: "public, max-age=86400"},
+	"tts/normalize.js":        {file: "tts/normalize.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"tts/segmenter.js":        {file: "tts/segmenter.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"tts/engine-webspeech.js": {file: "tts/engine-webspeech.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"tts/engine-gateway.js":   {file: "tts/engine-gateway.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"tts/ai-stream-gate.js":   {file: "tts/ai-stream-gate.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"tts/screen-guard.js":     {file: "tts/screen-guard.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
+	"tts/player.js":           {file: "tts/player.js", contentType: "application/javascript; charset=utf-8", cacheControl: "no-cache"},
 }
 
 // Handler serves the embedded PWA static assets at `/` and `/pwa/*`.

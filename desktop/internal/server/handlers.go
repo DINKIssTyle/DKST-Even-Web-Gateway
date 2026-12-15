@@ -28,6 +28,8 @@ func (s *GatewayServer) buildMux() http.Handler {
 	mux.HandleFunc("/api/articles/", s.handleArticleSubroutes)
 	mux.HandleFunc("/api/image", s.handleImageProxy)
 	mux.HandleFunc("/api/proxy/", s.handleProxyRoute)
+	mux.HandleFunc("/api/tts/voices", s.handleTTSVoices)
+	mux.HandleFunc("/api/tts/speak", s.handleTTSSpeak)
 	mux.HandleFunc("/", s.handlePWA)
 	return s.withCORSAndAuth(mux)
 }

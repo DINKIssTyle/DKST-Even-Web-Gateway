@@ -1,8 +1,15 @@
-const CACHE_NAME = "dkst-web-gateway-pwa-v11";
+const CACHE_NAME = "dkst-web-gateway-pwa-v20";
 const APP_SHELL = [
   "/",
   "/style.css",
   "/app.js",
+  "/tts/normalize.js",
+  "/tts/segmenter.js",
+  "/tts/engine-webspeech.js",
+  "/tts/engine-gateway.js",
+  "/tts/ai-stream-gate.js",
+  "/tts/screen-guard.js",
+  "/tts/player.js",
   "/manifest.webmanifest",
   "/icon-192.png",
   "/icon-512.png",
@@ -45,9 +52,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first with cache fallback for app shell assets
+  // Network-first (bypassing HTTP disk cache) with cache fallback for app shell assets
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-cache" })
       .then((res) => {
         if (res && res.status === 200 && res.type === "basic") {
           const copy = res.clone();
