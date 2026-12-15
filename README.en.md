@@ -33,6 +33,7 @@ Run a local gateway server on your desktop and register your favorite web source
   - Shares the **`AI`** tab identically: a Collection's AI prompt takes priority when set, falling back to the original site's AI prompt when left blank
 - **Custom Parsing & Filtering**: CSS selectors for list items, titles, and bodies (comma-separated multi-selectors supported), automatic Readability extraction fallback, comma-separated title exclude keywords, drag-and-drop or up/down reordering, and pre-save parse test preview
 - **Image Optimization**: Extracts main article images while filtering out shared site logos; server-side resize proxy (`288×144` default for glasses, up to `1200×1200` for PWA)
+- **Host OS Native TTS (`internal/ostts`)**: Supports macOS (`AVSpeechSynthesizer` voice discovery + `/usr/bin/say` + `afconvert`, including 3rd-party Speech Synthesis Providers and Premium voices) and Windows (WinRT OneCore / `System.Speech` / COM `SAPI.SpVoice` with optional `ffmpeg` compression), with automatic leading/trailing silence trimming and 4-tier audio quality (AAC 24k/48k/64k M4A or lossless WAV)
 - **Remote Access & System Integration**: Local LAN (Wi-Fi) and Cloudflare Quick Tunnel (HTTPS), optional API Bearer token auth, opt-in PWA toggle in `Server Settings`, system tray resident mode, and Launch at Login
 - **Idle Power-Saving Auto-Refresh**: Starts in `RUNNING (IDLE)` when no client is connected, switches to `RUNNING` on client activity to refresh due sites in the background, and automatically returns to idle after inactivity (default 10 minutes; `0` keeps always active)
 - **OpenAI-Compatible AI Integration**:
@@ -64,8 +65,13 @@ Run a local gateway server on your desktop and register your favorite web source
 - **Themes & Typography**: **Auto / Light / Dark** themes and 4 font size levels
 - **Gesture-First Controls**:
   - Lists: **Pull-to-Refresh**, left-edge swipe right to go back
-  - Reader: **Left/Right swipe** (next/prev article), left-edge swipe or **double-tap** (return to list and cancel active AI stream), **long-press** or bottom `AI` button (AI action sheet), plus desktop keyboard shortcuts (`←`/`→`/`Esc`/`A`/`R`)
+  - Reader: **Left/Right swipe** (next/prev article), left-edge swipe or **double-tap** (return to list and cancel active AI stream), **long-press** or bottom `AI` button (AI action sheet), plus desktop keyboard shortcuts (`←`/`→`/`Esc`/`A`/`T`/`Shift+D`/`R`)
 - **Live SSE Streaming AI**: Supports Translate, Summarize, Custom Prompts 1–3, automatic `site_content` streaming, `View Original`, and `Stop AI`
+- **TTS Read Aloud & Continuous Playback**:
+  - **Dual TTS Engines**: Switch between **Gateway OS TTS** (host macOS/Windows native, 3rd-party provider, and Premium voices with 4-tier AAC/WAV quality, silence trimming, next-segment prefetch, and double-buffered playback) and **Browser/OS Built-in TTS (`Web Speech API`)**
+  - **Continuous Listening Controls**: Text normalization (URLs, emojis, jamo, units, acronyms), active paragraph highlight & auto-scroll, sentence/article skip, auto-advance to next article, skip already-read articles, sleep timer (3/5/10 articles), and Media Session API (lock-screen/headset controls)
+  - **Real-Time AI + TTS Sync**: For auto-processed (`aiContentPending`) or manually translated/summarized articles, waits for the AI stream (`AIStreamTTSGate`) instead of reading untranslated text, speaks sentences incrementally as they complete, and seamlessly switches to the new AI stream if triggered mid-playback
+  - **Screen Protection During TTS**: Keeps the screen awake via **Screen Wake Lock** while playing or waiting for AI (HTTPS/localhost), plus an optional **Minimum Screen Brightness** mode (pure-black OLED dimmer overlay with double-tap/button wake)
 
 ## Advanced: CORS Proxy
 
@@ -96,6 +102,8 @@ A built-in HTTP proxy engine that solves **CORS restrictions** when Even Realiti
 | `GET /api/ai/status` | Check AI availability, active model, and custom prompt status |
 | `POST /api/articles/:id/ai` | Run AI actions (`site_content`, `translate`, `summarize`, `custom1~3`) on cached article text (JSON & SSE streaming, optional `collectionId`) |
 | `GET /api/image?url=...` | Image resize proxy (`288×144` default, up to `1200×1200` with `w`/`h`) |
+| `GET /api/tts/voices` | List native TTS voices installed on the gateway host OS and support status |
+| `POST /api/tts/speak` | Synthesize speech via host OS TTS (`text`, `voice`, `lang`, `rate`, `pitch`, `volume`, `quality`: `low`\|`medium`\|`high`\|`lossless`; returns `audio/mp4` or `audio/wav`) |
 | `ANY /api/proxy/:slug` (`/*`) | Forward requests through a configured CORS Proxy route (`Access-Control-Allow-Origin: *`, caching, rate limiting, token auth) |
 
 ## Quick Start

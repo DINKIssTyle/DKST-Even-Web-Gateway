@@ -34,6 +34,7 @@
   - 기존 **`AI`** 탭을 동일하게 공유하며, Collection에 설정된 AI 프롬프트가 있으면 원 사이트 프롬프트보다 우선 적용 (비어 있으면 원 사이트 프롬프트 사용)
 - **유연한 파서 및 필터링**: 목록·제목·본문 CSS 셀렉터(본문은 `,`로 다중 셀렉터 지정 가능), 미지정 시 Readability 자동 본문 추출, `,`로 구분한 제목 제외 키워드 필터링, 드래그 앤 드롭 및 위/아래 버튼으로 사이트 순서 정렬, 저장 전 파싱 테스트 미리보기
 - **이미지 최적화**: 본문 대표 이미지 우선 추출 및 사이트 공통 로고 자동 제외, 안경용 기본 `288×144` 및 PWA용 최대 `1200×1200` 서버측 리사이즈 프록시 지원
+- **호스트 OS 네이티브 TTS (`internal/ostts`)**: macOS(`AVSpeechSynthesizer` 음성 목록 + `/usr/bin/say` + `afconvert`, 서드파티 Speech Synthesis Provider 및 프리미엄 음성 포함) 및 Windows(WinRT OneCore / `System.Speech` / COM `SAPI.SpVoice` + `ffmpeg` 선택 압축) 지원; 앞뒤 무음 자동 트리밍 및 4단계 음질(AAC 24k/48k/64k M4A, 무손실 WAV) 인코딩 제공
 - **원격 연결 및 시스템 통합**: 로컬 LAN(Wi-Fi) 및 Cloudflare Quick Tunnel(HTTPS) 지원, 선택적 API Bearer 토큰 인증, `Server Settings`의 옵트인 PWA 웹 접속 토글, 시스템 트레이 상주 및 로그인 시 자동 실행
 - **유휴(Idle) 절전 자동 새로고침**: 서버 시작 직후 플러그인 접속이 없을 때는 `RUNNING (IDLE)` 상태로 대기하며, 플러그인 접속 시 `RUNNING`으로 전환해 갱신 주기가 지난 사이트를 백그라운드 새로고침; 설정 시간(기본 10분, `0` 입력 시 항상 활성) 동안 접속이 없으면 자동으로 다시 유휴 상태로 복귀
 - **OpenAI 호환 AI 연동**:
@@ -65,8 +66,13 @@
 - **테마 및 가독성**: **Auto(시스템 설정 연동) / Light / Dark** 3종 테마 및 4단계 글자 크기 조절 지원
 - **제스처 중심 조작**:
   - 목록: **당겨서 새로고침(Pull-to-Refresh)**, 왼쪽 가장자리 우측 스와이프(뒤로)
-  - 리더: **좌/우 스와이프**(다음/이전 아티클), 왼쪽 가장자리 우측 스와이프 또는 **더블탭**(목록으로 즉시 이동 + 진행 중 AI 취소), **롱프레스** 또는 하단 `AI` 버튼(AI 액션 바텀 시트), 데스크탑 키보드 단축키(`←`/`→`/`Esc`/`A`/`R`)
+  - 리더: **좌/우 스와이프**(다음/이전 아티클), 왼쪽 가장자리 우측 스와이프 또는 **더블탭**(목록으로 즉시 이동 + 진행 중 AI 취소), **롱프레스** 또는 하단 `AI` 버튼(AI 액션 바텀 시트), 데스크탑 키보드 단축키(`←`/`→`/`Esc`/`A`/`T`/`Shift+D`/`R`)
 - **실시간 SSE 스트리밍 AI**: 안경과 동일하게 번역·요약·사용자 지정 프롬프트 1~3 및 사이트 전역 `site_content` 자동 스트리밍, `원문 보기` 토글, `AI 중지` 지원
+- **TTS 음성 읽기 및 연속 재생**:
+  - **2종 TTS 엔진**: **게이트웨이 OS TTS**(호스트 macOS/Windows 네이티브·서드파티·프리미엄 음성, 4단계 음질/AAC 압축, 무음 트리밍, 다음 문장 선합성 프리페치 + 더블 버퍼링)와 **브라우저/OS 내장 TTS(`Web Speech API`)** 전환 지원
+  - **연속 재생 및 편의 기능**: 텍스트 정규화(URL·이모지·자모·단위·약어), 현재 읽는 문단 하이라이트 및 자동 스크롤, 문장/기사 건너뛰기, 다음 기사 자동 이어 읽기, 이미 읽은 기사 건너뛰기, 수면 타이머(3/5/10편), Media Session API(잠금화면·이어폰 컨트롤)
+  - **AI 가공·번역 실시간 동기화**: 자동 AI 가공(`aiContentPending`) 또는 수동 번역·요약 스트리밍 중 원문을 읽지 않고 대기(`AIStreamTTSGate`)했다가 완성된 문장부터 실시간으로 이어 읽으며, 원문 TTS 재생 중 AI 작업 실행 시 자동으로 AI 스트림으로 전환
+  - **재생 중 화면 보호**: TTS 재생·대기 중 **화면 꺼짐 방지(Screen Wake Lock)** 유지(HTTPS/localhost) 및 설정 옵션으로 **재생 중 화면 최소 밝기(순흑색 OLED 디머 오버레이, 더블탭·버튼 해제)** 지원
 
 ## 고급: CORS Proxy
 
@@ -97,6 +103,8 @@ Even Realities 안경 플러그인(WebView)에서 외부 API를 직접 호출할
 | `GET /api/ai/status` | AI 활성화 여부, 모델, 사용자 지정 프롬프트 상태 조회 |
 | `POST /api/articles/:id/ai` | 캐시된 아티클 전체에 AI 액션(`site_content`, `translate`, `summarize`, `custom1~3`) 실행 (JSON 및 SSE 스트리밍, optional `collectionId` 지원) |
 | `GET /api/image?url=...` | 대표 이미지 리사이즈 프록시 (기본 `288×144`, `w`/`h` 지정 시 최대 `1200×1200`) |
+| `GET /api/tts/voices` | 게이트웨이 호스트 OS에 설치된 네이티브 TTS 음성 목록 및 지원 여부 조회 |
+| `POST /api/tts/speak` | 게이트웨이 호스트 OS TTS 합성 (`text`, `voice`, `lang`, `rate`, `pitch`, `volume`, `quality`: `low`\|`medium`\|`high`\|`lossless`, `audio/mp4` 또는 `audio/wav` 반환) |
 | `ANY /api/proxy/:slug` (`/*`) | 등록된 CORS Proxy 라우트로 요청 중계 (`Access-Control-Allow-Origin: *`, 캐시·레이트 리밋·토큰 인증 지원) |
 
 ## 빠른 시작

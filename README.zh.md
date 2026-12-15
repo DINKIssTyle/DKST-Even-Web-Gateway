@@ -33,6 +33,7 @@
   - 共享现有 **`AI`** 选项卡：若 Collection 配置了 AI 提示词则优先使用，留空时自动回退到原站点的 AI 提示词
 - **灵活解析与过滤**：支持列表/标题/正文 CSS 选择器（正文支持逗号分隔多选择器）、未填写时自动 Readability 提取、逗号分隔标题排除关键词、拖拽或上下按钮排序、保存前解析测试预览
 - **图片优化**：优先提取正文主图并自动排除站点通用 Logo，提供服务端缩放代理（眼镜端默认 `288×144`，PWA 最高 `1200×1200`）
+- **宿主 OS 原生 TTS（`internal/ostts`）**：支持 macOS（`AVSpeechSynthesizer` 语音列表 + `/usr/bin/say` + `afconvert`，涵盖第三方语音扩展与高级语音）与 Windows（WinRT OneCore / `System.Speech` / COM `SAPI.SpVoice`，安装 `ffmpeg` 时支持压缩）；内置首尾静音自动裁剪与 4 档音质（AAC 24k/48k/64k M4A、无损 WAV）编码
 - **远程连接与系统集成**：支持局域网（Wi-Fi）与 Cloudflare Quick Tunnel（HTTPS）、可选 API Bearer 令牌认证、`Server Settings` 中的可选 PWA 开关、系统托盘驻留及开机自启
 - **空闲（Idle）节能自动刷新**：服务器启动后无客户端连接时保持 `RUNNING (IDLE)` 状态；客户端接入后切换为 `RUNNING` 并在后台刷新到期站点；超过设定空闲时间（默认 10 分钟，设为 `0` 则始终活跃）后自动回到空闲状态
 - **OpenAI 兼容 AI 集成**：
@@ -64,8 +65,13 @@
 - **主题与字体**：支持 **自动 / 浅色 / 深色** 3 种主题与 4 档字号调节
 - **手势优先交互**：
   - 列表页：**下拉刷新**、左边缘右滑返回
-  - 阅读页：**左右滑动**（切换上下篇）、左边缘右滑或**双击**（立即返回列表并取消进行中的 AI 流）、**长按**或底部 `AI` 按钮（打开 AI 操作面板），并支持桌面快捷键（`←`/`→`/`Esc`/`A`/`R`）
+  - 阅读页：**左右滑动**（切换上下篇）、左边缘右滑或**双击**（立即返回列表并取消进行中的 AI 流）、**长按**或底部 `AI` 按钮（打开 AI 操作面板），并支持桌面快捷键（`←`/`→`/`Esc`/`A`/`T`/`Shift+D`/`R`）
 - **实时 SSE 流式 AI**：与眼镜端一致，支持翻译、摘要、自定义提示词 1~3、`site_content` 自动流式处理、原文切换与停止 AI
+- **TTS 语音朗读与连续播放**：
+  - **双 TTS 引擎**：支持在 **网关 OS TTS**（宿主 macOS/Windows 原生、第三方及高级语音，4 档 AAC/WAV 音质、静音裁剪、下一句预合成预取与双缓冲切换）与 **浏览器/系统内置 TTS（`Web Speech API`）** 之间自由切换
+  - **连续播放与便捷控制**：文本规范化（URL、表情、单位、缩写）、当前朗读段落高亮与自动滚动、上/下一句与上/下一篇跳转、读完自动连播下一篇、跳过已读文章、睡眠定时器（3/5/10 篇）及 Media Session API（锁屏/耳机控制）
+  - **AI 加工/翻译实时同步**：针对自动 AI 处理（`aiContentPending`）或手动翻译/摘要文章，通过 `AIStreamTTSGate` 等待 AI 流而不误读原文，按完成句子实时跟读；朗读原文途中触发 AI 操作时自动无缝切换至 AI 流
+  - **播放期间屏幕保护**：朗读或等待 AI 期间通过 **Screen Wake Lock** 防止熄屏（HTTPS/localhost），并可选开启 **播放时最低亮度模式**（纯黑 OLED 遮罩，双击或按键唤醒）
 
 ## 高级功能：CORS Proxy
 
@@ -96,6 +102,8 @@
 | `GET /api/ai/status` | 查询 AI 可用状态、模型及自定义提示词配置 |
 | `POST /api/articles/:id/ai` | 对缓存全文执行 AI 操作（`site_content`、`translate`、`summarize`、`custom1~3`，支持 JSON、SSE 流式及可选 `collectionId`） |
 | `GET /api/image?url=...` | 图片缩放代理（默认 `288×144`，通过 `w`/`h` 最高支持 `1200×1200`） |
+| `GET /api/tts/voices` | 查询网关宿主 OS 已安装的原生 TTS 语音列表及支持状态 |
+| `POST /api/tts/speak` | 调用网关宿主 OS TTS 合成语音（`text`、`voice`、`lang`、`rate`、`pitch`、`volume`、`quality`: `low`\|`medium`\|`high`\|`lossless`，返回 `audio/mp4` 或 `audio/wav`） |
 | `ANY /api/proxy/:slug` (`/*`) | 通过已注册 CORS Proxy 路由转发请求（返回 `Access-Control-Allow-Origin: *`，支持缓存、限流与令牌认证） |
 
 ## 快速开始

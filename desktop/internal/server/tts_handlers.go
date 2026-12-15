@@ -37,8 +37,12 @@ func (s *GatewayServer) handleTTSVoices(w http.ResponseWriter, r *http.Request) 
 	}
 	voices, err := ostts.ListVoices()
 	if err != nil {
+		s.emitLog("TTS voices error: " + err.Error())
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if len(voices) == 0 {
+		s.emitLog("TTS voices: 0 voices found on host")
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"supported": true,
